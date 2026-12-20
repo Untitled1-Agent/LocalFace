@@ -342,6 +342,36 @@ class Library(unittest.TestCase):
         self.assertIn(hub["localId"], ids)
         self.assertEqual(len(set(ids)), 2)
 
+    def test_hub_card(self):
+        server.save_meta(
+            self.model, dict(repo="unsloth/Inkling-2-Mini-GGUF", custom="unlisted")
+        )
+        api = "/hf/api/models"
+        repo = api + "/unsloth/Inkling-2-Mini-GGUF"
+        info = json.loads(self.get(repo)[1])
+        self.assertIn("multimodal", info["tags"])
+        self.assertEqual(info["cardData"]["license"], "Apache-2.0")
+        self.assertNotIn("pipeline_tag", info)
+        self.assertNotIn("unlisted", json.dumps(info))
+        query = api + "?filter=multimodal&filter=license:apache-2.0"
+        self.assertEqual(json.loads(self.get(query)[1]), [info])
+        self.assertEqual(json.loads(self.get(query + "&filter=tts")[1]), [])
+        patch = {"id": "Sample", "kind": "tts", "tags": ["voice"], "license": ""}
+        self.assertEqual(
+            self.get("/api/edit", {"X-Admin-Key": server.KEY}, patch)[0], 200
+        )
+        updated = json.loads(self.get(repo)[1])
+        self.assertNotIn("cardData", updated)
+        self.assertIn("voice", updated["tags"])
+        self.assertEqual(updated["pipeline_tag"], "text-to-speech")
+        self.assertEqual(json.loads(self.get(query)[1]), [])
+        self.assertEqual(
+            json.loads(self.get(api + "?pipeline_tag=text-to-speech")[1]), [updated]
+        )
+        self.assertEqual(
+            json.loads(self.get(api + "?pipeline_tag=text-generation")[1]), []
+        )
+
     def test_sdk(self):
         try:
             from huggingface_hub import HfApi, hf_hub_download, snapshot_download
@@ -349,9 +379,21 @@ class Library(unittest.TestCase):
             self.skipTest("Install huggingface_hub to exercise SDK downloads")
         endpoint = "http://%s:%s/hf" % self.httpd.server_address
         api = HfApi(endpoint=endpoint, token=False)
-        repo = next(iter(api.list_models())).id
+        server.save_meta(
+            self.model, dict(tags=["text-generation", "demo"], license="MIT")
+        )
+        repo = next(
+            iter(
+                api.list_models(
+                    filter=["demo", "license:mit"], pipeline_tag="text-generation"
+                )
+            )
+        ).id
         info = api.model_info(repo)
         self.assertEqual(info.id, repo)
+        self.assertEqual(info.card_data.license, "MIT")
+        self.assertEqual(info.pipeline_tag, "text-generation")
+        self.assertIn("demo", info.tags)
         self.assertTrue(api.file_exists(repo, "weights.gguf"))
         self.assertFalse(api.file_exists(repo, "unknown.gguf"))
         self.assertEqual(api.list_repo_files(repo), ["weights.gguf"])

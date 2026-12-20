@@ -198,6 +198,38 @@ def offline_info(item):
     return details
 
 
+PIPELINE_IO = {
+    "text-generation": (["text"], ["text"]),
+    "image-text-to-text": (["image", "text"], ["text"]),
+    "image-to-text": (["image"], ["text"]),
+    "text-to-image": (["text"], ["image"]),
+    "text-to-speech": (["text"], ["audio"]),
+    "text-to-audio": (["text"], ["audio"]),
+    "automatic-speech-recognition": (["audio"], ["text"]),
+    "audio-text-to-text": (["audio", "text"], ["text"]),
+    "video-text-to-text": (["video", "text"], ["text"]),
+    "feature-extraction": (["text"], ["embeddings"]),
+    "sentence-similarity": (["text"], ["embeddings"]),
+}
+PIPELINES = set(PIPELINE_IO) | {
+    "text-classification",
+    "token-classification",
+    "translation",
+    "summarization",
+    "question-answering",
+    "image-classification",
+    "audio-classification",
+    "object-detection",
+    "fill-mask",
+    "text2text-generation",
+    "text-to-video",
+    "image-to-video",
+    "image-to-image",
+    "audio-to-audio",
+    "visual-question-answering",
+}
+
+
 def hub_info(data, repo):
     # The uploader is often a repackager. A repository alone cannot establish
     # either its upstream author or how openly the model was developed.
@@ -205,22 +237,9 @@ def hub_info(data, repo):
     if not isinstance(card, dict):
         card = {}
     task = data.get("pipeline_tag")
-    io = {
-        "text-generation": (["text"], ["text"]),
-        "image-text-to-text": (["image", "text"], ["text"]),
-        "image-to-text": (["image"], ["text"]),
-        "text-to-image": (["text"], ["image"]),
-        "text-to-speech": (["text"], ["audio"]),
-        "text-to-audio": (["text"], ["audio"]),
-        "automatic-speech-recognition": (["audio"], ["text"]),
-        "audio-text-to-text": (["audio", "text"], ["text"]),
-        "video-text-to-text": (["video", "text"], ["text"]),
-        "feature-extraction": (["text"], ["embeddings"]),
-        "sentence-similarity": (["text"], ["embeddings"]),
-    }
     out = {}
-    if isinstance(task, str) and task in io:
-        out["inputs"], out["outputs"] = io[task]
+    if isinstance(task, str) and task in PIPELINE_IO:
+        out["inputs"], out["outputs"] = PIPELINE_IO[task]
     tags = data.get("tags", [])
     if not isinstance(tags, list):
         tags = []
@@ -444,6 +463,27 @@ def add_hub_ids(items):
         }
 
 
+def hub_card(item):
+    # Only export public fields. The default language category alone gives no
+    # indication whether the model generates, embeds or classifies text.
+    tags = [t for t in item["tags"] if not t.lower().startswith("license:")]
+    task_tags = {t.lower() for t in tags if t.lower() in PIPELINES}
+    task = {"tts": "text-to-speech", "stt": "automatic-speech-recognition"}.get(
+        item["kind"]
+    )
+    if not task and len(task_tags) == 1:
+        task = next(iter(task_tags))
+    fields = {}
+    if task:
+        fields["pipeline_tag"] = task
+        tags.append(task)
+    if item["license"]:
+        fields["cardData"] = {"license": item["license"]}
+        tags.append("license:" + item["license"].lower())
+    fields["tags"] = list(dict.fromkeys(["localface", "local-snapshot", *tags]))
+    return fields
+
+
 def hub_model(item, repo):
     return dict(
         id=repo,
@@ -454,7 +494,7 @@ def hub_model(item, repo):
         gated=False,
         disabled=False,
         usedStorage=item["size"],
-        tags=["localface", "local-snapshot"],
+        **hub_card(item),
         siblings=[
             dict(rfilename=f["name"], size=f["size"], blobId=f["oid"])
             for f in item["files"]
@@ -1032,6 +1072,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "POST" and path in ("api/models", "api/models/"):
             search = params.get("search", [""])[0].casefold()
             author = params.get("author", [""])[0]
+            filters = {
+                v.strip().casefold()
+                for value in params.get("filter", [])
+                for v in value.split(",")
+                if v.strip()
+            }
+            pipeline = params.get("pipeline_tag", [""])[0].casefold()
             results = []
             for item in items:
                 repo = item["hub"]["id"]
@@ -1039,7 +1086,11 @@ class Handler(BaseHTTPRequestHandler):
                     author and repo.split("/")[0] != author
                 ):
                     continue
-                results.append(hub_model(item, repo))
+                model = hub_model(item, repo)
+                if pipeline and model.get("pipeline_tag", "").casefold() != pipeline:
+                    continue
+                if filters.issubset({t.casefold() for t in model["tags"]}):
+                    results.append(model)
             limit = params.get("limit", [""])[0]
             if re.fullmatch("[0-9]{1,9}", limit):
                 results = results[: int(limit)]
