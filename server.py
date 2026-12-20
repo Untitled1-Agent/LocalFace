@@ -50,6 +50,278 @@ PACKAGES = json.loads(Path(__file__).with_name("packages.json").read_text())
 KINDS = ("language", "stt", "tts", "draft", "runtime", "other")
 
 
+MODALITIES = (
+    "text",
+    "image",
+    "audio",
+    "video",
+    "code",
+    "document",
+    "embeddings",
+    "3d",
+    "other",
+)
+ACCESS = ("unknown", "open-weights", "open-source", "restricted")
+FIELDS = ("inputs", "outputs", "producer", "quantizer", "license", "openness", "tags")
+CARD_LIMIT = 1024 * 1024
+EDIT_LOCK = threading.Lock()
+
+
+def clean_text(value, limit):
+    if (
+        not isinstance(value, str)
+        or len(value) > limit
+        or any(ord(c) < 32 or not c.isprintable() for c in value)
+    ):
+        raise ValueError(f"Use plain text, at most {limit} characters")
+    return value.strip()
+
+
+def field(key, value):
+    if key in ("inputs", "outputs", "tags"):
+        if not isinstance(value, list) or len(value) > 32:
+            raise ValueError("Select up to 32 entries")
+        values = {}
+        for entry in value:
+            entry = clean_text(entry, 80)
+            if not entry or "," in entry:
+                raise ValueError("Enter tags separated by commas")
+            if key != "tags":
+                entry = entry.lower()
+                if entry not in MODALITIES:
+                    raise ValueError("Unknown input or output type")
+            values.setdefault(entry.casefold(), entry)
+        return list(values.values())
+    if key == "openness" and value not in ACCESS:
+        raise ValueError("Unknown openness")
+    return clean_text(value, 240 if key == "license" else 120)
+
+
+def model_info(data):
+    return {k: field(k, data[k]) for k in FIELDS if k in data}
+
+
+# Public model-card snapshots for local use. Keep the original producer
+# separate from the repository that publishes a conversion.
+PUBLIC_VARIANTS = {
+    "thinkingmachines/inkling-2-mini": ("Thinking Machines Lab", "Inkling", False, ""),
+    "unsloth/inkling-2-mini-gguf": (
+        "Thinking Machines Lab",
+        "Inkling",
+        False,
+        "Unsloth",
+    ),
+    "mlx-community/inkling-2-mini-oq4e-mtp": (
+        "Thinking Machines Lab",
+        "Inkling",
+        False,
+        "MLX Community",
+    ),
+    "qwen/qwen4-35b-a3b": ("Qwen / Alibaba", "Qwen", True, ""),
+    "unsloth/qwen4-35b-a3b-gguf": ("Qwen / Alibaba", "Qwen", True, "Unsloth"),
+    "meta-models/muse-glimmer-30b": ("Meta", "Muse Glimmer", False, ""),
+    "meta-models/muse-glimmer-30b-gguf": ("Meta", "Muse Glimmer", False, ""),
+    "meta-models/muse-glimmer-1.5-30b": ("Meta", "Muse Glimmer", True, ""),
+    "ggml-org/muse-glimmer-1.5-30b-gguf": ("Meta", "Muse Glimmer", True, "ggml-org"),
+}
+
+
+def public_card(repo):
+    key = repo.lower()
+    if key in PUBLIC_VARIANTS:
+        producer, family, video, quantizer = PUBLIC_VARIANTS[key]
+        return dict(
+            producer=producer,
+            quantizer=quantizer,
+            inputs=["text", "image"] + (["video"] if video else []),
+            outputs=["text"],
+            license="Apache-2.0",
+            openness="open-weights",
+            tags=[family, "multimodal"],
+        )
+    if key in ("incoai/inkling-2-mini-dflash2", "incoai/qwen4-35b-a3b-dflash2"):
+        return dict(
+            producer="incoai",
+            license="Apache-2.0",
+            openness="open-weights",
+            tags=["DFlash2", "speculative decoding", "draft"],
+        )
+    if key == "openai/whisper-large-v3-turbo":
+        return dict(
+            producer="OpenAI",
+            inputs=["audio"],
+            outputs=["text"],
+            license="MIT",
+            openness="open-weights",
+            tags=["Whisper", "STT", "multilingual"],
+        )
+    return {}
+
+
+def offline_info(item):
+    kind = item["kind"]
+    details = {
+        "inputs": [],
+        "outputs": [],
+        "producer": "",
+        "quantizer": "",
+        "license": "",
+        "openness": "unknown",
+        "tags": [],
+    }
+    if kind == "language":
+        details.update(inputs=["text"], outputs=["text"])
+    elif kind == "tts":
+        details.update(inputs=["text"], outputs=["audio"], tags=["TTS"])
+    elif kind == "stt":
+        details.update(inputs=["audio"], outputs=["text"], tags=["STT"])
+    details.update(public_card(item["repo"]))
+    name = item["id"]
+    package = PACKAGES.get(name)
+    if package and any(
+        f["name"] == package["name"] and f["size"] == package["size"]
+        for f in item["files"]
+    ):
+        if name == "STT-Whisper-Turbo":
+            details.update(public_card("openai/whisper-large-v3-turbo"))
+        elif name.startswith("TTS-Piper-"):
+            language = (
+                ["German", "de_DE", "Thorsten"]
+                if "-de_DE-" in name
+                else ["English", "en_US", "Lessac"]
+            )
+            details.update(
+                producer="Piper / Rhasspy",
+                tags=["Piper", "TTS", *language, "single speaker", "22050 Hz"],
+            )
+    return details
+
+
+def hub_info(data, repo):
+    # The uploader is often a repackager. A repository alone cannot establish
+    # either its upstream author or how openly the model was developed.
+    card = data.get("cardData")
+    if not isinstance(card, dict):
+        card = {}
+    task = data.get("pipeline_tag")
+    io = {
+        "text-generation": (["text"], ["text"]),
+        "image-text-to-text": (["image", "text"], ["text"]),
+        "image-to-text": (["image"], ["text"]),
+        "text-to-image": (["text"], ["image"]),
+        "text-to-speech": (["text"], ["audio"]),
+        "text-to-audio": (["text"], ["audio"]),
+        "automatic-speech-recognition": (["audio"], ["text"]),
+        "audio-text-to-text": (["audio", "text"], ["text"]),
+        "video-text-to-text": (["video", "text"], ["text"]),
+        "feature-extraction": (["text"], ["embeddings"]),
+        "sentence-similarity": (["text"], ["embeddings"]),
+    }
+    out = {}
+    if isinstance(task, str) and task in io:
+        out["inputs"], out["outputs"] = io[task]
+    tags = data.get("tags", [])
+    if not isinstance(tags, list):
+        tags = []
+    if isinstance(task, str):
+        tags = [task] + tags
+    valid = []
+    for tag in tags:
+        if (
+            not isinstance(tag, str)
+            or not tag
+            or ":" in tag
+            or "," in tag
+            or len(tag) > 80
+            or not tag.isprintable()
+            or not tag.strip()
+        ):
+            continue
+        valid.append(tag)
+        if len(valid) == 32:
+            break
+    if valid:
+        out["tags"] = field("tags", valid)
+    license_id = card.get("license") or next(
+        (
+            tag[8:]
+            for tag in tags
+            if isinstance(tag, str) and tag.startswith("license:")
+        ),
+        None,
+    )
+    if license_id == "other":
+        license_id = card.get("license_name") or license_id
+    if isinstance(license_id, list) and all(isinstance(s, str) for s in license_id):
+        license_id = ", ".join(license_id)
+    for k, value in (
+        ("license", license_id),
+        ("producer", card.get("model_creator")),
+        ("quantizer", card.get("quantized_by")),
+    ):
+        if value:
+            try:
+                out[k] = field(k, value)
+            except ValueError:
+                pass
+    curated = public_card(repo)
+    if curated:
+        combined = curated["tags"] + out.get("tags", [])
+        if out.get("license") and out["license"].lower() != curated["license"].lower():
+            curated.pop("license")
+            curated["openness"] = "unknown"
+        if data.get("gated") not in (False, None, "false"):
+            curated["openness"] = "unknown"
+        out.update(curated)
+        out["tags"] = field("tags", combined[:32])
+    return out
+
+
+def read_card(folder):
+    path = folder / ".localface.json"
+    if path.is_symlink():
+        raise ValueError("Metadata must be a regular file")
+    if not path.exists():
+        return {}
+    if not path.is_file() or path.stat().st_size >= CARD_LIMIT:
+        raise ValueError("Check the metadata file")
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict):
+        raise ValueError("Invalid metadata file")
+    return data
+
+
+def matches(item, filters):
+    for k in FIELDS:
+        if k not in filters:
+            continue
+        values = item[k] if isinstance(item[k], list) else [item[k]]
+        if not {v.casefold() for v in values}.intersection(
+            v.casefold() for v in filters[k]
+        ):
+            return False
+    return True
+
+
+def search_text(item):
+    values = [
+        item["kind"],
+        item["openness"].replace("-", " "),
+        *item["runtimes"],
+        item["draft"],
+    ]
+    if item["kind"] == "stt":
+        values.append("speech to text")
+    if item["kind"] == "tts":
+        values.append("text to speech")
+    if item["openness"] == "open-source":
+        values.append("fully open source")
+    for k in ("id", "title", "description", "repo", "revision", *FIELDS):
+        values.extend(item[k] if isinstance(item[k], list) else [item[k]])
+    values.extend(f["name"] for f in item["files"])
+    return " ".join(values).casefold()
+
+
 def classify(name):
     if name.startswith("Runtime-"):
         return "runtime"
@@ -120,7 +392,7 @@ def settings(data):
     return out
 
 
-def catalog(query):
+def catalog(query, filters=None):
     groups = []
     for folder in sorted(ROOT.iterdir(), key=lambda p: p.name.lower()):
         if folder.name.startswith(".") or folder.is_symlink() or not folder.is_dir():
@@ -142,16 +414,8 @@ def catalog(query):
             except (OSError, ValueError):
                 continue
         try:
-            meta = (
-                json.loads((folder / ".localface.json").read_text())
-                if not (folder / ".localface.json").is_symlink()
-                and (folder / ".localface.json").is_file()
-                and (folder / ".localface.json").stat().st_size < 1024 * 1024
-                else {}
-            )
-            if not isinstance(meta, dict):
-                meta = {}
-        except (OSError, ValueError):
+            meta = read_card(folder)
+        except (OSError, ValueError, RecursionError):
             meta = {}
         try:
             opts = settings(meta)
@@ -169,12 +433,25 @@ def catalog(query):
                 for k in ("title", "description", "repo", "revision")
             },
         )
+        item.update(offline_info(item))
+        item["savedFields"] = []
+        for k in FIELDS:
+            if k in meta:
+                try:
+                    item[k] = field(k, meta[k])
+                    item["savedFields"].append(k)
+                except ValueError:
+                    pass
         if files:
             groups.append(item)
     return [
         g
         for g in resolved(groups)
-        if query.casefold() in json.dumps(g, ensure_ascii=False).casefold()
+        if matches(g, filters or {})
+        and (
+            not query
+            or all(word in search_text(g) for word in query.casefold().split())
+        )
     ]
 
 
@@ -249,13 +526,18 @@ def lookup(repo):
                 sha256=(f.get("lfs") or {}).get("sha256"),
             )
         )
-    return dict(repo=repo, revision=data["sha"], files=files)
+    return dict(
+        repo=repo, revision=data["sha"], files=files, metadata=hub_info(data, repo)
+    )
 
 
 def save_meta(folder, meta):
     tmp = folder / (".meta-" + secrets.token_hex(8))
+    payload = json.dumps(meta)
+    if len(payload) >= CARD_LIMIT:
+        raise ValueError("Metadata is too large")
     with tmp.open("x") as f:
-        json.dump(meta, f)
+        f.write(payload)
     tmp.replace(folder / ".localface.json")
 
 
@@ -328,6 +610,10 @@ def download(data):
                     repo=repo,
                     revision=info["revision"] if repo else "",
                     **settings(data),
+                    **{
+                        **(info.get("metadata", {}) if repo else {}),
+                        **model_info(data),
+                    },
                 ),
             )
             if folder.exists():
@@ -626,7 +912,8 @@ class Handler(BaseHTTPRequestHandler):
                     {"error": "Check the selected folders and runtime links."}, 400
                 )
         if u.path == "/api/models":
-            return self.send(catalog(parse_qs(u.query).get("q", [""])[0]))
+            params = parse_qs(u.query)
+            return self.send(catalog(params.get("q", [""])[0], params))
         if u.path == "/api/status":
             return self.send(TASK)
         if not u.path.startswith("/files/"):
@@ -692,20 +979,18 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Use a single folder name")
             folder = safe(name)
             opts = settings(data)
+            changes = model_info(data)
             if self.path == "/api/edit" and folder.is_dir():
-                meta = next(m for m in catalog("") if m["id"] == name)
-                save_meta(
-                    folder,
-                    dict(
-                        title=data["title"],
-                        description=data["description"],
-                        repo=meta["repo"],
-                        revision=meta["revision"],
-                        kind=opts.get("kind", meta["kind"]),
-                        runtimes=opts.get("runtimes", meta["runtimes"]),
-                        draft=opts.get("draft", meta["draft"]),
-                    ),
-                )
+                with EDIT_LOCK:
+                    meta = read_card(folder)
+                    for key in ("title", "description"):
+                        if key in data:
+                            if not isinstance(data[key], str):
+                                raise ValueError("Use a text value")
+                            meta[key] = data[key]
+                    meta.update(opts)
+                    meta.update(changes)
+                    save_meta(folder, meta)
                 return self.send({"ok": True})
             if self.path != "/api/import":
                 return self.send({}, 404)

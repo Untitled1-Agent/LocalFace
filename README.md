@@ -26,6 +26,16 @@ The container runs as UID 99 and GID 100. Give this account write access to the 
 
 LocalFace skips hidden paths, symlinks, and files ending in `.part`, `.tmp` or `.crdownload`. Reserve `.localface.json` for descriptions and the `.localface-import-*` namespace for temporary imports. Interrupted imports are discarded on restart. One import runs at a time. Choose a new folder for each version to avoid overwriting existing models. Manage deletion through SMB.
 
+## Find and describe models
+
+Search across names, descriptions, filenames, repository IDs, linked folders and metadata. **Filters** shows the available values and counts for each group. Pick several options in a group to match any of them. Combine groups to narrow the results. For example, choose **Input → Image** and **Output → Text**. Counts reflect the search and other groups. Click an active chip to remove one filter or **Clear all** to start over.
+
+Expand an entry to see its capabilities and tags. Click a chip to filter the library. In **Edit details → Capabilities & tags**, select multiple inputs and outputs, enter the original producer and any separate quantizer, and add your own tags. Language, speech and selected public model cards have offline defaults. Confirm model capabilities against the actual files and runtime, especially for image and video inputs.
+
+Hugging Face imports save suggestions from the task, tags and model card. For older repository imports, use **Suggest from Hugging Face** to request current public information and review it before saving. LocalFace skips previously saved fields, including explicitly cleared ones. Ordinary browsing stays offline. An uploader may only have converted someone else's model, so producer is left blank when unclear.
+
+License and openness are independent. Use an SPDX identifier or the exact custom license name. Public availability alone does not establish an open-source release. Check the original terms for your revision before use. The Piper voice presets leave license unknown because a dataset license alone does not establish the terms of a voice model.
+
 ## Build an offline Mac kit
 
 **Models** holds weights, draft models and speech models. **Runtimes** holds the tools that open them. LocalFace serves the files. Your Mac runs them.
@@ -69,7 +79,19 @@ Use the URL returned in each file's `url` field, prefixed with the server addres
 | GET /api/status | Inspect current or last import |
 | POST /api/preview | Send repo to list available files and revision |
 | POST /api/import | Send id, repo, revision and files (array of paths), or id, url, filename and optional sha256 |
-| POST /api/edit | Send id, title and description |
+| POST /api/edit | Send id and the fields to change |
+
+Metadata fields on model records are optional on import and edit. Omitted values remain unchanged. Clear text with `""`, lists with `[]`, and openness with `unknown`. The read-only `savedFields` list distinguishes stored metadata from defaults.
+
+| Field | Values |
+| --- | --- |
+| inputs, outputs | Arrays containing text, image, audio, video, code, document, embeddings, 3d or other |
+| producer, quantizer | Names of up to 120 characters each |
+| license | Up to 240 characters |
+| openness | unknown, open-weights, open-source or restricted |
+| tags | Up to 32 strings of up to 80 characters each, without commas |
+
+Use these fields as case-insensitive query parameters on `GET /api/models`. Repeat a key for alternatives. For example, `/api/models?inputs=image&inputs=video&outputs=text&tags=research` finds research models that accept image or video and produce text.
 
 Model records also expose `kind` (language, draft, stt, tts, runtime or other), `runtimes` (a list of folder IDs) and `draft` (one folder ID or an empty string). These optional fields are accepted on import and edit. URL-encode IDs in links.
 

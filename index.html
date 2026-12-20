@@ -642,6 +642,151 @@
         padding: 8px 0;
       }
     }
+    #filters {
+      min-height: 44px;
+    }
+    #filters[aria-expanded="true"] {
+      background: #e5f1e9;
+      color: #175e46;
+      border-color: #94b7a3;
+    }
+    #active,
+    #facets {
+      margin-bottom: 16px;
+    }
+    #facets,
+    .attributes {
+      padding: 18px 22px;
+      background: #fff;
+    }
+    #facets {
+      border: 1px solid #dfe7df;
+      border-radius: 16px;
+      max-height: 44vh;
+      overflow: auto;
+    }
+    .facet {
+      display: grid;
+      grid-template-columns: 94px minmax(0, 1fr);
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 10px;
+      font-size: 13px;
+      font-weight: 550;
+      color: #486457;
+    }
+    .facet:last-child {
+      margin-bottom: 0;
+    }
+    .attributes {
+      border-top: 1px solid #e8eee8;
+    }
+    .pills {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .pill,
+    .reset {
+      font-size: 13px;
+      line-height: 1.35;
+      padding: 6px 11px;
+      border-radius: 20px;
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+    .pill {
+      background: #f4f7f3;
+      border: 1px solid transparent;
+      color: #324d43;
+      font-weight: 500;
+      max-width: 100%;
+    }
+    .pill span {
+      margin-left: 7px;
+      opacity: 0.72;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .pill[aria-pressed="true"] {
+      background: #16614b;
+      color: white;
+      border-color: #16614b;
+    }
+    .reset {
+      color: #17634e;
+      border-color: transparent;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      background: transparent;
+    }
+    #metadata {
+      margin: 18px 0 0;
+      box-shadow: none;
+    }
+    #metadata summary {
+      padding: 13px 15px;
+      justify-content: space-between;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    #metadata .body {
+      padding: 0 15px 16px;
+    }
+    #metadata fieldset {
+      margin: 14px 0 0;
+      padding: 0;
+      border: none;
+      min-width: 0;
+    }
+    #metadata legend {
+      font-size: 14px;
+      font-weight: 550;
+      padding: 0;
+      margin-bottom: 6px;
+    }
+    #feedback {
+      display: block;
+      color: #175e46;
+    }
+    #suggest {
+      margin: 6px 0;
+    }
+    #metadata .pill {
+      min-height: 35px;
+    }
+    .io {
+      font-size: 12px;
+      color: #245d4b;
+      margin-top: 5px;
+      font-weight: 500;
+      line-height: 1.5;
+    }
+    @media (max-width: 600px) {
+      .toolbar {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+      }
+      .toolbar .search {
+        grid-column: span 2;
+      }
+      .toolbar select {
+        width: 100%;
+        padding-inline: 12px;
+      }
+      .facet {
+        grid-template-columns: 1fr;
+        gap: 5px;
+      }
+      .attributes,
+      #facets {
+        padding: 15px;
+      }
+      .pill {
+        min-height: 34px;
+      }
+    }
   </style>
   <header>
     <nav>
@@ -717,12 +862,16 @@
           aria-label="Search models and files"
         />
       </div>
-      <select id="sort" aria-label="Sort library">
+      <button id="filters" aria-expanded="false" aria-controls="facets">
+        Filters</button
+      ><select id="sort" aria-label="Sort library">
         <option>Name A–Z</option>
         <option>Largest first</option>
         <option>Newest files</option>
       </select>
     </div>
+    <div class="pills" id="active" hidden></div>
+    <div id="facets" hidden></div>
     <div id="notice" role="status" hidden></div>
     <div id="library"></div>
     <footer class="muted">
@@ -845,6 +994,50 @@
           <div id="targets"></div>
           <label id="draftLabel">Draft model<select id="draft"></select></label>
         </div>
+        <details id="metadata">
+          <summary>Capabilities &amp; tags</summary>
+          <div class="body">
+            <button type="button" id="suggest">
+              Suggest from Hugging Face
+            </button>
+            <small id="feedback" role="status"></small>
+            <fieldset>
+              <legend>Inputs</legend>
+              <div class="pills" id="inputs"></div>
+            </fieldset>
+            <fieldset>
+              <legend>Outputs</legend>
+              <div class="pills" id="outputs"></div>
+            </fieldset>
+            <label for="producer">Original producer</label
+            ><input
+              id="producer"
+              maxlength="120"
+              placeholder="Lab or creator"
+            />
+            <label for="quantizer">Quantizer</label
+            ><input
+              id="quantizer"
+              maxlength="120"
+              placeholder="Optional conversion team"
+            />
+            <label for="license">License</label
+            ><input
+              id="license"
+              maxlength="240"
+              placeholder="SPDX ID or custom license"
+            />
+            <label for="openness">Openness</label
+            ><select id="openness"></select>
+            <small
+              >Only choose fully open source if you have verified that
+              designation separately from the license.</small
+            >
+            <label for="tags">Tags</label
+            ><input id="tags" placeholder="coding, multilingual, research" />
+            <small>Separate up to 32 tags with commas.</small>
+          </div>
+        </details>
         <p id="error" role="alert"></p>
         <button class="primary" id="submit">Download to NAS</button>
       </div>
@@ -922,7 +1115,262 @@
       models.filter((a) =>
         isEngine(m) ? a.runtimes.includes(m.id) : a.draft === m.id,
       );
+    const fields = {
+      inputs: "Input",
+      outputs: "Output",
+      producer: "Producer",
+      quantizer: "Quantizer",
+      license: "License",
+      openness: "Openness",
+      tags: "Tags",
+    };
+    const access = {
+      unknown: "Unknown",
+      "open-weights": "Open weights",
+      "open-source": "Fully open source",
+      restricted: "Restricted",
+    };
+    const media = [
+      "text",
+      "image",
+      "audio",
+      "video",
+      "code",
+      "document",
+      "embeddings",
+      "3d",
+      "other",
+    ];
+    const selections = new Map(Object.keys(fields).map((k) => [k, new Set()]));
+    const names = (key, value) =>
+      key === "openness"
+        ? access[value]
+        : key === "inputs" || key === "outputs"
+          ? value === "3d"
+            ? "3D"
+            : value[0].toUpperCase() + value.slice(1)
+          : value;
+    const values = (m, k) => (Array.isArray(m[k]) ? m[k] : m[k] ? [m[k]] : []);
+    function passes(m, except) {
+      for (const [k, active] of selections) {
+        if (
+          k !== except &&
+          active.size &&
+          !values(m, k).some((v) => active.has(v))
+        )
+          return false;
+      }
+      return true;
+    }
+    function searchable(m, q) {
+      const haystack = [
+        m.title,
+        m.id,
+        m.description,
+        m.repo,
+        m.revision,
+        m.kind,
+        labels[m.kind],
+        ...m.runtimes,
+        m.draft,
+        ...m.files.map((f) => f.name),
+        ...Object.keys(fields).flatMap((k) => values(m, k)),
+        access[m.openness],
+      ]
+        .join(" ")
+        .toLowerCase();
+      return q.split(/\s+/).every((word) => haystack.includes(word));
+    }
+    function clearFilters() {
+      for (const set of selections.values()) set.clear();
+      $("category").value = "";
+      $("search").value = "";
+    }
+    function filterButton(k, v, count) {
+      const set = selections.get(k),
+        selected = set.has(v);
+      const button = el("button", names(k, v), "pill");
+      button.type = "button";
+      button.setAttribute("aria-pressed", selected);
+      button.setAttribute(
+        "aria-label",
+        fields[k] + " · " + names(k, v) + (count == null ? "" : " · " + count),
+      );
+      if (count != null) button.append(el("span", count));
+      button.onclick = () => {
+        const parent = button.parentNode,
+          fromPanel = $("facets").contains(button);
+        selected ? set.delete(v) : set.add(v);
+        render();
+        const replacement = [...$("facets").querySelectorAll("button")].find(
+          (x) => x.dataset.key === k && x.dataset.value === v,
+        );
+        if (fromPanel && replacement)
+          replacement.focus({ preventScroll: true });
+        else if (!parent.isConnected)
+          $("filters").focus({ preventScroll: true });
+      };
+      button.dataset.key = k;
+      button.dataset.value = v;
+      return button;
+    }
+    function facets(base) {
+      const panel = $("facets"),
+        chips = $("active");
+      panel.replaceChildren();
+      chips.replaceChildren();
+      let n = 0;
+      for (const [k, selected] of selections) {
+        const options = new Set([
+          ...base.flatMap((m) => values(m, k)),
+          ...selected,
+        ]);
+        if (!options.size) continue;
+        const group = el("div", "", "facet"),
+          choices = el("div", "", "pills");
+        group.append(el("span", fields[k]), choices);
+        const counts = new Map();
+        for (const m of base)
+          if (passes(m, k))
+            for (const v of values(m, k))
+              counts.set(v, (counts.get(v) || 0) + 1);
+        for (const v of [...options].sort(
+          (a, b) =>
+            (counts.get(b) || 0) - (counts.get(a) || 0) || a.localeCompare(b),
+        ))
+          choices.append(filterButton(k, v, counts.get(v) || 0));
+        panel.append(group);
+        for (const v of selected) {
+          n++;
+          const c = filterButton(k, v);
+          c.textContent = fields[k] + " · " + names(k, v) + " ×";
+          chips.append(c);
+        }
+      }
+      if (!panel.children.length)
+        panel.append(el("small", "No filter values for this search."));
+      $("filters").textContent = n ? "Filters · " + n : "Filters";
+      if (n || val("category") || val("search")) {
+        const reset = el("button", "Clear all", "reset");
+        reset.onclick = () => {
+          clearFilters();
+          render();
+          $("search").focus();
+        };
+        chips.append(reset);
+      }
+      chips.hidden = !chips.children.length;
+    }
+    $("filters").onclick = () => {
+      $("facets").hidden = !$("facets").hidden;
+      $("filters").setAttribute("aria-expanded", !$("facets").hidden);
+    };
+    function detailsFor(m, d) {
+      const grid = el("div", "", "attributes");
+      for (const k of Object.keys(fields)) {
+        const list = values(m, k);
+        if (k === "quantizer" && !list.length) continue;
+        const row = el("div", "", "facet"),
+          pills = el("div", "", "pills");
+        row.append(el("span", fields[k]), pills);
+        if (!list.length)
+          pills.append(el("small", k === "tags" ? "No tags" : "Unknown"));
+        list.forEach((v) => pills.append(filterButton(k, v)));
+        grid.append(row);
+      }
+      grid.append(
+        el(
+          "small",
+          "Model capabilities can depend on the runtime and companion files. Check the original license before reuse.",
+        ),
+      );
+      d.append(grid);
+    }
+    for (const [v, title] of Object.entries(access))
+      $("openness").add(new Option(title, v));
+    for (const key of ["inputs", "outputs"]) {
+      for (const v of media) {
+        const button = el("button", names(key, v), "pill");
+        button.type = "button";
+        button.value = v;
+        button.onclick = () => {
+          button.setAttribute(
+            "aria-pressed",
+            button.getAttribute("aria-pressed") !== "true",
+          );
+          touched.add(key);
+        };
+        $(key).append(button);
+      }
+    }
+    const touched = new Set();
+    for (const key of ["producer", "quantizer", "license", "openness", "tags"])
+      $(key).oninput = () => touched.add(key);
+    function setField(key, v) {
+      if (key === "inputs" || key === "outputs") {
+        for (const b of $(key).children)
+          b.setAttribute("aria-pressed", !!v?.includes(b.value));
+      } else
+        $(key).value =
+          key === "tags"
+            ? (v || []).join(", ")
+            : v || (key === "openness" ? "unknown" : "");
+    }
+    function prepareCard(m) {
+      touched.clear();
+      for (const k of Object.keys(fields)) setField(k, m?.[k]);
+      $("metadata").open = false;
+      $("suggest").hidden = !m?.repo;
+      $("feedback").textContent = "";
+    }
+    function cardPatch() {
+      const changed = {};
+      for (const k of touched) {
+        if (k === "inputs" || k === "outputs")
+          changed[k] = [...$(k).querySelectorAll("[aria-pressed=true]")].map(
+            (b) => b.value,
+          );
+        else if (k === "tags")
+          changed[k] = val(k)
+            .split(",")
+            .map((t) => t.trim())
+            .filter(Boolean);
+        else changed[k] = val(k);
+      }
+      return changed;
+    }
+    function suggest(info, existing) {
+      let count = 0;
+      for (const k of Object.keys(fields)) {
+        if (
+          touched.has(k) ||
+          existing?.savedFields?.includes(k) ||
+          !(k in info)
+        )
+          continue;
+        setField(k, info[k]);
+        if (existing) touched.add(k);
+        count++;
+      }
+      $("feedback").textContent = count
+        ? "Review these suggestions before saving."
+        : "No new suggestions.";
+    }
+    $("suggest").onclick = async () => {
+      const current = editing,
+        stamp = epoch;
+      $("feedback").textContent = "Checking the public model card…";
+      try {
+        const result = await api("preview", { repo: current.repo });
+        if (stamp === epoch && editing === current)
+          suggest(result.metadata, current);
+      } catch (e) {
+        if (stamp === epoch) $("feedback").textContent = e.message;
+      }
+    };
+
     function switchTab(tab) {
+      clearFilters();
       section = tab;
       $("search").value = "";
       $("category").value = "";
@@ -1092,7 +1540,7 @@
         ? []
         : [...$("targets").querySelectorAll(":checked")].map((c) => c.value);
       const draft = kind === "language" ? val("draft") : "";
-      return { kind, runtimes, draft };
+      return { kind, runtimes, draft, ...cardPatch() };
     }
     function loadPackage() {
       const id = val("preset"),
@@ -1126,13 +1574,17 @@
         );
       box.replaceChildren();
       const q = val("search").toLowerCase(),
-        filtered = q || val("category"),
+        filtered =
+          q || val("category") || [...selections.values()].some((s) => s.size),
         noun = section === "models" ? "model" : "runtime";
-      const sorted = models.filter(
-          (m) =>
-            isEngine(m) === (section === "runtimes") &&
-            (!val("category") || val("category") === m.kind),
-        ),
+      const base = models.filter(
+        (m) =>
+          isEngine(m) === (section === "runtimes") &&
+          (!val("category") || val("category") === m.kind) &&
+          searchable(m, q),
+      );
+      facets(base);
+      const sorted = base.filter((m) => passes(m)),
         latest = (m) => m.files.reduce((n, f) => Math.max(n, f.modified), 0);
       const sort = $("sort").selectedIndex;
       sorted.sort((a, b) =>
@@ -1143,13 +1595,6 @@
             : (a.title || a.id).localeCompare(b.title || b.id),
       );
       for (const m of sorted) {
-        if (
-          ![m.title, m.id, m.description, m.repo, ...m.files.map((f) => f.name)]
-            .join(" ")
-            .toLowerCase()
-            .includes(q)
-        )
-          continue;
         const d = el("details", ""),
           s = el("summary", ""),
           label = el("div", "", "grow"),
@@ -1176,7 +1621,7 @@
             "div",
             [
               labels[m.kind],
-              m.repo,
+              m.producer || m.repo,
               n + " file" + (n === 1 ? "" : "s"),
               m.description,
             ]
@@ -1185,6 +1630,13 @@
             "muted",
           ),
         );
+        if (m.inputs.length || m.outputs.length) {
+          const summary = (key) =>
+            m[key].map((v) => names(key, v)).join(" + ") || "Unknown";
+          label.append(
+            el("div", summary("inputs") + " → " + summary("outputs"), "io"),
+          );
+        }
         const badge = el("span", kind, "badge");
         const palette = {
           RUN: ["#e3ebfe", "#234385"],
@@ -1214,6 +1666,7 @@
           edit,
         );
         d.append(info);
+        if (!isEngine(m)) detailsFor(m, d);
         linked(m, d);
         for (const f of m.files) {
           const row = el("div", "", "file"),
@@ -1250,6 +1703,7 @@
           '<path fill="#d0edbd" d="M4 20h56l-7 29H11z"/><path stroke="currentColor" stroke-linejoin="round" fill="none" stroke-width="2.4" d="M7 31V11q0-5 5-5h12l6 7h21q6 0 6 5v8M4 22h56l-7 24H11zM26 33h12"/>';
         action.onclick = () => {
           if (filtered) {
+            clearFilters();
             $("category").value = "";
             $("search").value = "";
             render();
@@ -1317,6 +1771,7 @@
     function show(m) {
       epoch++;
       editing = m;
+      prepareCard(m);
       preview = null;
       $("selection").hidden = true;
       for (const x of ["folder", "repo", "url", "filename", "sha"])
@@ -1366,6 +1821,7 @@
           response = await api("preview", { repo });
         if (stamp !== epoch || repo !== val("repo")) return;
         preview = response;
+        suggest(response.metadata);
         $("choices").replaceChildren();
         $("selection").hidden = false;
         $("all").checked = false;
@@ -1483,6 +1939,7 @@
     }
     $("repo").oninput = () => {
       epoch++;
+      if (preview) prepareCard(null);
       if (preview && val("folder") === preview.repo.split("/").pop())
         $("folder").value = "";
       preview = null;
@@ -1490,7 +1947,11 @@
     };
     $("sort").onchange = render;
     $("search").oninput = render;
-    $("source").onchange = source;
+    $("source").onchange = () => {
+      source();
+      prepareCard(null);
+      if (preview && $("source").selectedIndex === 0) suggest(preview.metadata);
+    };
     $("add").onclick = () => show(null);
     $("close").onclick = () => $("modal").close();
     refresh();

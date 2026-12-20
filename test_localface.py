@@ -170,3 +170,106 @@ class Library(unittest.TestCase):
             (folder / "weights.gguf").write_bytes(b"changed")
             self.assertNotEqual(run().returncode, 0)
             self.assertEqual((folder / "weights.gguf").read_bytes(), b"changed")
+
+    def test_metadata_patch_and_clear(self):
+        repo = "unsloth/Qwen4-35B-A3B-GGUF"
+        server.save_meta(
+            self.model, {"repo": repo, "runtimes": ["engine"], "custom": {"x": True}}
+        )
+        record = server.catalog("Unsloth")[0]
+        self.assertIn("video", record["inputs"])
+        self.assertEqual(record["producer"], "Qwen / Alibaba")
+        self.assertEqual(record["license"], "Apache-2.0")
+        patch = {
+            "id": "Sample",
+            "producer": "",
+            "inputs": [],
+            "outputs": ["Audio", "text"],
+            "license": "Custom v2.1",
+            "tags": ["Vision", "vision", "local"],
+            "openness": "restricted",
+        }
+        header = {"X-Admin-Key": server.KEY}
+        self.assertEqual(self.get("/api/edit", header, patch)[0], 200)
+        self.assertEqual(
+            self.get("/api/edit", header, dict(id="Sample", title="Test"))[0], 200
+        )
+        record = server.catalog("local custom")[0]
+        self.assertEqual(record["inputs"], [])
+        self.assertEqual(record["producer"], "")
+        self.assertEqual(record["tags"], ["Vision", "local"])
+        self.assertEqual(record["runtimes"], ["engine"])
+        self.assertEqual(server.read_card(self.model)["custom"], {"x": True})
+        self.assertEqual(
+            len(
+                json.loads(
+                    self.get(
+                        "/api/models?outputs=audio&tags=vision&tags=other&openness=restricted"
+                    )[1]
+                )
+            ),
+            1,
+        )
+        self.assertEqual(
+            json.loads(self.get("/api/models?outputs=text&producer=Unknown")[1]), []
+        )
+        self.assertEqual(server.catalog("producer"), [])
+        self.assertEqual(
+            self.get("/api/edit", header, dict(id="Sample", inputs=["unknown mode"]))[
+                0
+            ],
+            400,
+        )
+        self.assertEqual(
+            self.get("/api/edit", header, dict(id="Sample", tags="abc"))[0], 400
+        )
+
+    def test_hub_suggestions(self):
+        data = {
+            "cardData": {"license": "other", "license_name": "Custom Research License"},
+            "pipeline_tag": "image-text-to-text",
+            "tags": ["vision", "base_model:example", 42],
+        }
+        meta = server.hub_info(data, "example/test")
+        self.assertEqual(meta["inputs"], ["image", "text"])
+        self.assertEqual(meta["license"], "Custom Research License")
+        self.assertNotIn("openness", meta)
+        self.assertNotIn("producer", meta)
+        self.assertNotIn("base_model:example", meta["tags"])
+        meta = server.hub_info(data, "unsloth/Inkling-2-Mini-GGUF")
+        self.assertEqual(meta["license"], "Custom Research License")
+        self.assertEqual(meta["openness"], "unknown")
+
+    def test_import_metadata(self):
+        source = {
+            "revision": "demo",
+            "files": [{"name": "test.bin", "size": 3}],
+            "metadata": {"license": "MIT", "inputs": ["image"], "tags": ["tag"]},
+        }
+        with (
+            patch.object(server, "lookup", return_value=source),
+            patch.object(server, "upstream") as request,
+        ):
+            response = request.return_value.__enter__.return_value
+            response.getheader.side_effect = lambda k, *args: {
+                "Content-Type": "application/octet-stream",
+                "Content-Length": "3",
+            }.get(k)
+            response.read.side_effect = [b"abc", b""]
+            self.assertTrue(server.LOCK.acquire(False))
+            server.download(
+                dict(
+                    id="Imported",
+                    repo="example/demo",
+                    revision="demo",
+                    files=["test.bin"],
+                    tags=[],
+                    producer="Creator",
+                )
+            )
+        result = server.catalog("Imported")[0]
+        self.assertEqual(result["tags"], [])
+        self.assertEqual(result["inputs"], ["image"])
+        self.assertEqual(result["license"], "MIT")
+        self.assertEqual(result["openness"], "unknown")
+        self.assertEqual(result["producer"], "Creator")
