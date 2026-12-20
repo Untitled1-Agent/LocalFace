@@ -787,6 +787,45 @@
         min-height: 34px;
       }
     }
+    #connectHub code {
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+      font-size: 13px;
+    }
+    #connectHub .row:has(code) {
+      align-items: flex-start;
+      background: #f2f7f4;
+      padding: 12px;
+      border-radius: 12px;
+    }
+    #connectHub code.grow {
+      user-select: all;
+      line-height: 1.55;
+      color: #134632;
+    }
+    #connectHub .row:has(code) button {
+      font-size: 13px;
+      padding: 7px 10px;
+    }
+    #copyHint {
+      color: #13553e;
+    }
+    #hubGeneral {
+      border: none;
+      background: none;
+      color: #17634e;
+      padding: 0;
+      white-space: nowrap;
+      font-size: 13px;
+    }
+    @media (max-width: 600px) {
+      footer {
+        flex-wrap: wrap;
+      }
+      #footnote {
+        flex-basis: 100%;
+      }
+    }
   </style>
   <header>
     <nav>
@@ -878,9 +917,37 @@
       <span id="footnote"
         >Copy model folders into the share to add them here.</span
       >
-      <a href="/api/models">View JSON</a>
+      <button id="hubGeneral">Hub endpoint</button
+      ><a href="/api/models">View JSON</a>
     </footer>
   </main>
+  <dialog id="connectHub" aria-labelledby="hubTitle">
+    <div class="row">
+      <h2 class="grow" id="hubTitle">Connect to the Hub</h2>
+      <button id="closeHub" aria-label="Close">✕</button>
+    </div>
+    <p class="muted">
+      Use this address in an app that supports a custom Hugging Face model
+      download URL. Leave the token blank.
+    </p>
+    <div id="hubFields"></div>
+    <div id="hubCommand">
+      <label for="client">Download with</label>
+      <select id="client">
+        <option value="mac">hf · macOS or Linux</option>
+        <option value="windows">hf · Windows PowerShell</option>
+        <option value="python">Python · huggingface_hub</option>
+      </select>
+      <div id="hubCode"></div>
+      <p class="muted" id="localOnly"></p>
+    </div>
+    <small role="status" id="copyHint"></small>
+    <p class="muted">
+      Only files saved on this NAS are available. No upstream fallback or
+      inference. For command-line clients set
+      <code>HF_HUB_DISABLE_IMPLICIT_TOKEN=1</code> before connecting.
+    </p>
+  </dialog>
   <dialog id="kit" aria-labelledby="kitName">
     <div class="row">
       <h2 class="grow" id="kitName"></h2>
@@ -1401,6 +1468,80 @@
         node.scrollIntoView({ block: "start" });
       }
     }
+    const hubOrigin = location.origin + "/hf";
+    function hubConnect(item) {
+      const output = $("hubFields");
+      output.replaceChildren();
+      const field = (title, value, target = output) => {
+        const label = el("label", title);
+        const row = el("div", "", "row");
+        const text = el("code", value, "grow");
+        text.tabIndex = 0;
+        const copy = el("button", "Copy");
+        copy.setAttribute("aria-label", "Copy " + title);
+        copy.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(value);
+            copy.textContent = "Copied";
+          } catch {
+            const range = document.createRange();
+            range.selectNodeContents(text);
+            const selection = getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            copy.textContent = "Selected";
+            $("copyHint").textContent =
+              "Press ⌘C or Ctrl+C to copy the selection.";
+          }
+        };
+        row.append(text, copy);
+        target.append(label, row);
+      };
+      $("copyHint").textContent = "";
+      field("Hub endpoint", hubOrigin);
+      $("hubCommand").hidden = !item;
+      if (item) {
+        const { id, localId, sha } = item.hub;
+        field("Local repository ID", localId);
+        if (id !== localId) field("Original ID alias", id);
+        const update = () => {
+          $("hubCode").replaceChildren();
+          const command = "hf download " + localId + " --revision " + sha;
+          const code =
+            $("client").value === "python"
+              ? "from huggingface_hub import snapshot_download\nsnapshot_download(" +
+                JSON.stringify(localId) +
+                ", endpoint=" +
+                JSON.stringify(hubOrigin) +
+                ", revision=" +
+                JSON.stringify(sha) +
+                ', token=False, cache_dir=".localface-cache")'
+              : $("client").value === "windows"
+                ? "powershell -NoProfile -Command '$env:HF_ENDPOINT=\"" +
+                  hubOrigin +
+                  '"; $env:HF_HUB_DISABLE_IMPLICIT_TOKEN="1"; $env:HF_HUB_CACHE=".localface-cache"; ' +
+                  command +
+                  "'"
+                : "HF_ENDPOINT=" +
+                  hubOrigin +
+                  " HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_CACHE=.localface-cache " +
+                  command;
+          field("Pinned download", code, $("hubCode"));
+        };
+        $("client").onchange = update;
+        update();
+        $("localOnly").textContent =
+          item.files.length +
+          " local file" +
+          (item.files.length === 1 ? "" : "s") +
+          " · " +
+          bytes(item.size) +
+          ". The command uses this folder’s current revision. Copy it again after changing files.";
+      }
+      $("connectHub").showModal();
+    }
+    $("hubGeneral").onclick = () => hubConnect(null);
+    $("closeHub").onclick = () => $("connectHub").close();
     function linked(m, container) {
       const back = reverse(m);
       const row = el("div", "", "file links");
@@ -1665,6 +1806,11 @@
           ),
           edit,
         );
+        if (m.hub) {
+          const connect = el("button", "Connect app");
+          connect.onclick = () => hubConnect(m);
+          info.append(connect);
+        }
         d.append(info);
         if (!isEngine(m)) detailsFor(m, d);
         linked(m, d);

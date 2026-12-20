@@ -14,6 +14,7 @@ import shutil
 import socket
 import ssl
 import threading
+from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urljoin, urlsplit
@@ -392,6 +393,93 @@ def settings(data):
     return out
 
 
+# Hub-compatible model downloads. These opaque IDs identify a local snapshot
+# without reading GB of tensors during HEAD or implying upstream Git history.
+def hub_token(*values):
+    return hashlib.sha256(json.dumps(values).encode()).hexdigest()[:40]
+
+
+def blob_id(relative, stat):
+    return hub_token(
+        relative,
+        stat.st_dev,
+        stat.st_ino,
+        stat.st_size,
+        stat.st_mtime_ns,
+        stat.st_ctime_ns,
+    )
+
+
+def repo_alias(repo):
+    parts = repo.split("/")
+    return (
+        len(parts) == 2
+        and parts[0].lower() != "localface"
+        and not repo.endswith(".git")
+        and all(
+            re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,95}", v)
+            and not v.endswith((".", "-"))
+            and "--" not in v
+            and ".." not in v
+            for v in parts
+        )
+    )
+
+
+def add_hub_ids(items):
+    counts = Counter(m["repo"] for m in items if m["kind"] != "runtime")
+    for item in items:
+        if item["kind"] == "runtime":
+            continue
+        name = item["id"]
+        slug = (
+            re.sub("[^a-zA-Z0-9_]+", "-", name).strip("-")[:72].rstrip("-") or "model"
+        )
+        local = "localface/" + slug + "-" + hub_token(name)[:10]
+        repo = item["repo"]
+        item["hub"] = {
+            "id": repo if counts[repo] == 1 and repo_alias(repo) else local,
+            "localId": local,
+            "sha": hub_token(name, [f["oid"] for f in item["files"]]),
+        }
+
+
+def hub_model(item, repo):
+    return dict(
+        id=repo,
+        modelId=repo,
+        author=repo.split("/")[0],
+        sha=item["hub"]["sha"],
+        private=False,
+        gated=False,
+        disabled=False,
+        usedStorage=item["size"],
+        tags=["localface", "local-snapshot"],
+        siblings=[
+            dict(rfilename=f["name"], size=f["size"], blobId=f["oid"])
+            for f in item["files"]
+        ],
+    )
+
+
+def hub_tree(item):
+    tree = {}
+    for f in item["files"]:
+        path = f["name"]
+        tree[path] = dict(path=path, type="file", oid=f["oid"], size=f["size"])
+        while "/" in path:
+            path = path.rsplit("/", 1)[0]
+            if path in tree:
+                break
+            tree[path] = dict(
+                path=path,
+                type="directory",
+                oid=hub_token(item["hub"]["sha"], path),
+                size=0,
+            )
+    return tree
+
+
 def catalog(query, filters=None):
     groups = []
     for folder in sorted(ROOT.iterdir(), key=lambda p: p.name.lower()):
@@ -407,6 +495,7 @@ def catalog(query, filters=None):
                         dict(
                             name=f.relative_to(folder).as_posix(),
                             size=st.st_size,
+                            oid=blob_id(rel, st),
                             url="/files/" + quote(rel),
                             modified=int(st.st_mtime),
                         )
@@ -444,6 +533,7 @@ def catalog(query, filters=None):
                     pass
         if files:
             groups.append(item)
+    add_hub_ids(groups)
     return [
         g
         for g in resolved(groups)
@@ -855,9 +945,11 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def send(self, data, status=200, kind="application/json"):
+    def send(self, data, status=200, kind="application/json", headers=None):
         body = data if isinstance(data, bytes) else json.dumps(data).encode()
         self.send_response(status)
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
@@ -872,6 +964,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         u = urlsplit(self.path)
+        if u.path.startswith("/hf/"):
+            return self.hub_request(u)
         if u.path == "/":
             return self.send(
                 Path(__file__).with_name("index.html").read_bytes(),
@@ -918,17 +1012,123 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(TASK)
         if not u.path.startswith("/files/"):
             return self.send({}, 404)
+        return self.send_file(unquote(u.path[7:]))
+
+    def hub_error(self, code, sha=None):
+        msg = {
+            "EntryNotFound": "File is not stored locally.",
+            "RepoNotFound": "No unique local model for this ID.",
+            "RevisionNotFound": "Only main and the current local snapshot are available.",
+        }[code]
+        headers = {"X-Error-Code": code, "X-Error-Message": msg}
+        if sha:
+            headers["X-Repo-Commit"] = sha
+        return self.send({"error": msg}, 404, headers=headers)
+
+    def hub_request(self, u):
+        path = unquote(u.path[4:])
+        params = parse_qs(u.query)
+        items = [m for m in catalog("") if "hub" in m]
+        if self.command != "POST" and path in ("api/models", "api/models/"):
+            search = params.get("search", [""])[0].casefold()
+            author = params.get("author", [""])[0]
+            results = []
+            for item in items:
+                repo = item["hub"]["id"]
+                if search not in repo.casefold() or (
+                    author and repo.split("/")[0] != author
+                ):
+                    continue
+                results.append(hub_model(item, repo))
+            limit = params.get("limit", [""])[0]
+            if re.fullmatch("[0-9]{1,9}", limit):
+                results = results[: int(limit)]
+            return self.send(results)
+        api = path.startswith("api/models/")
+        parts = path.removeprefix("api/models/").split("/", 4)
+        repo = "/".join(parts[:2])
+        item = next(
+            (m for m in items if repo in (m["hub"]["id"], m["hub"]["localId"])), None
+        )
+        if not item:
+            return self.hub_error("RepoNotFound")
+        sha = item["hub"]["sha"]
+        action = parts[2] if len(parts) > 2 else ""
+        revision = parts[3] if len(parts) > 3 else "main"
+        filename = parts[4] if len(parts) > 4 else ""
+        if revision not in ("main", sha):
+            return self.hub_error("RevisionNotFound")
+        if self.command == "POST":
+            if not api or action != "paths-info" or len(parts) != 4:
+                return self.send({}, 405)
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length < 1024 * 1024:
+                    raise ValueError()
+                form = parse_qs(self.rfile.read(length).decode(), max_num_fields=10000)
+            except ValueError:
+                return self.send({}, 400)
+            tree = hub_tree(item)
+            return self.send([tree[k] for k in form.get("paths", []) if k in tree])
+        if api:
+            if (not action and len(parts) <= 3) or (
+                action == "revision" and len(parts) == 4
+            ):
+                return self.send(hub_model(item, repo))
+            if action == "refs" and len(parts) == 3:
+                return self.send(
+                    dict(
+                        branches=[
+                            dict(name="main", ref="refs/heads/main", targetCommit=sha)
+                        ],
+                        tags=[],
+                        converts=[],
+                    )
+                )
+            if action == "tree" and len(parts) >= 4:
+                tree = hub_tree(item)
+                directory = filename.rstrip("/")
+                if directory and tree.get(directory, {}).get("type") != "directory":
+                    return self.hub_error("EntryNotFound", sha)
+                prefix = directory + "/" if directory else ""
+                recursive = params.get("recursive", ["false"])[0].lower() in (
+                    "true",
+                    "1",
+                )
+                return self.send(
+                    [
+                        tree[k]
+                        for k in sorted(tree)
+                        if k.startswith(prefix)
+                        and (recursive or "/" not in k[len(prefix) :])
+                    ]
+                )
+        elif action in ("resolve", "raw") and filename:
+            entry = next((f for f in item["files"] if f["name"] == filename), None)
+            if entry:
+                return self.send_file(item["id"] + "/" + filename, sha, entry["oid"])
+        return self.hub_error("EntryNotFound", sha)
+
+    def send_file(self, relative, sha=None, oid=None):
         try:
-            path = safe(unquote(u.path[7:]))
+            path = safe(relative)
             if not path.is_file():
                 raise ValueError()
             file = path.open("rb")
         except (ValueError, OSError):
+            if sha:
+                return self.hub_error("EntryNotFound", sha)
             return self.send({}, 404)
         with file:
-            size = os.fstat(file.fileno()).st_size
+            st = os.fstat(file.fileno())
+            if oid and blob_id(relative, st) != oid:
+                return self.hub_error("RevisionNotFound")
+            size = st.st_size
             start, end = 0, size - 1
             r = self.headers.get("Range")
+            etag = '"' + oid + '"' if oid else None
+            if etag and self.headers.get("If-Range", etag) != etag:
+                r = None
             if r:
                 m = re.fullmatch(r"bytes=(\d{0,18})-(\d{0,18})", r)
                 if m and any(m.groups()):
@@ -943,6 +1143,10 @@ class Handler(BaseHTTPRequestHandler):
                     self.end_headers()
                     return
             self.send_response(206 if r else 200)
+            if sha:
+                self.send_header("X-Repo-Commit", sha)
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", "private, no-cache")
             self.send_header("Accept-Ranges", "bytes")
             if r:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
@@ -962,6 +1166,8 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     def do_POST(self):
+        if self.path.startswith("/hf/"):
+            return self.hub_request(urlsplit(self.path))
         global TASK
         if not hmac.compare_digest(
             self.headers.get("X-Admin-Key", "").encode(), KEY.encode()

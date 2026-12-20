@@ -57,6 +57,47 @@ The files and a plain-text setup guide are saved under `~/LocalFace`. Follow the
 
 Scripts reference the selected files by path. Keep the NAS address and folders unchanged during recovery. If verification fails, inspect and move aside the conflicting file or partial transfer and run the script again. Matching files are reused.
 
+## Connect a Hugging Face download client
+
+Expand a model and choose **Connect app** for the endpoint, repository ID and a pinned command for macOS/Linux, Windows PowerShell or Python. The **Hub endpoint** link below the library also shows the URL. Use your server's address, including `/hf`, as the client's custom **Hub download URL**. Leave the token empty. Use trusted LAN clients that allow HTTP.
+
+Replace the sample ID with the **Local repository ID** shown for your folder. Run this in the directory where you want the client cache.
+
+```bash
+HF_ENDPOINT=http://NAS-IP:8090/hf HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_CACHE=.localface-cache hf download localface/example-0123456789
+```
+
+```python
+from huggingface_hub import HfApi, snapshot_download
+
+endpoint = "http://NAS-IP:8090/hf"
+hub = HfApi(endpoint=endpoint, token=False)
+for model in hub.list_models():
+    print(model.id, model.sha)
+
+folder = snapshot_download("localface/example-0123456789",
+                           endpoint=endpoint, token=False,
+                           cache_dir=".localface-cache")
+```
+
+Set environment variables before starting the process. Use a separate cache per server because clients can reuse previously downloaded files, even when a server returns a miss. [Disable implicit token sending](https://huggingface.co/docs/huggingface_hub/en/package_reference/environment_variables#hfhubdisableimplicittoken) and never pass a real Hugging Face token or the LocalFace admin key. The server ignores authorization on these read-only routes. Client telemetry and update checks are independent of LocalFace.
+
+- **Repository IDs** — Every non-runtime folder has a stable local ID until renamed. A valid original two-part Hugging Face ID also works when exactly one folder claims it. Duplicate IDs require the local IDs. The `localface/` namespace is reserved. The native `/api/models` response exposes `hub.id`, `hub.localId` and `hub.sha`.
+- **Snapshots** — Only the locally stored files are listed, even for a partial import. There is no upstream fallback. Missing files need a separate import or SMB copy. Supported revisions are `main` and the current 40-character local snapshot ID. This ID and file ETags track names and filesystem metadata, not content checksums or upstream Git history. Changing or moving files can invalidate previous pins. Keep folders unchanged during transfers.
+- **Compatibility** — Supports Hub model listing and basic author/search filters, model info, refs, directory trees, paths-info, file existence, HEAD, GET, single ranges and snapshots. No writes, datasets, Spaces, Git, Xet, gated access, hosted inference or arbitrary Hub features. Some clients hardcode their own domains or require HTTPS. The native JSON API remains at `/api/models`.
+
+### Run a GGUF with llama.cpp and connect Hermes
+
+Use a compatible chat model, its actual GGUF filename and a build of llama.cpp that supports custom Hub endpoints. Start the server on the computer running Hermes. Ensure that no Hugging Face credentials are configured for that process. If set, `MODEL_ENDPOINT` takes precedence in llama.cpp.
+
+```bash
+env -u MODEL_ENDPOINT -u HF_TOKEN HF_ENDPOINT=http://NAS-IP:8090/hf \
+  llama-server --host 127.0.0.1 --port 8080 \
+  -hf localface/example-0123456789 -hff model.gguf --alias local-chat
+```
+
+In [Hermes provider settings](https://hermes-agent.nousresearch.com/docs/user-guide/configuration/), select a custom OpenAI-compatible provider with base URL `http://127.0.0.1:8080/v1` and model `local-chat`. LocalFace supplies files and llama-server answers chat requests. For agent workflows choose a model with suitable tool-calling support.
+
 ## Download from another device
 
 Search the library, expand a model, then click a filename or **Copy link**. For assistants and scripts, use the JSON API. Replace the sample host and filenames.
@@ -123,4 +164,4 @@ This checks for the original application mount and idle importer, backs up the a
 
 Check `docker logs localface` if startup fails. To uninstall, remove the container and optionally its saved template and LocalFace appdata folder. The share remains.
 
-The service uses Python 3.13 and its standard library. Run `python3 -m unittest -v` for local tests. [MIT license](LICENSE).
+The service uses Python 3.13 and its standard library. Run `python3 -m unittest -v` for local tests. Install `huggingface_hub` in the test environment to include the optional SDK integration test. [MIT license](LICENSE).

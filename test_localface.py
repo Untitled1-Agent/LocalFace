@@ -273,3 +273,95 @@ class Library(unittest.TestCase):
         self.assertEqual(result["license"], "MIT")
         self.assertEqual(result["openness"], "unknown")
         self.assertEqual(result["producer"], "Creator")
+
+    def test_hub(self):
+        server.save_meta(
+            self.model, dict(repo="acme/Demo", revision="upstream-only", title="Test")
+        )
+        runtime = server.ROOT / "Runtime-Tool"
+        runtime.mkdir()
+        (runtime / "exe").touch()
+        child = self.model / "a folder" / "nested"
+        child.mkdir(parents=True)
+        (child / "file.txt").write_text("contents")
+        (child / "tmp.part").touch()
+        api = "/hf/api/models"
+        original = json.loads(self.get("/api/models")[1])
+        self.assertNotIn("hub", next(m for m in original if m["kind"] == "runtime"))
+        hub = next(m["hub"] for m in original if m["kind"] == "language")
+        models = json.loads(self.get(api)[1])
+        self.assertEqual([m["id"] for m in models], ["acme/Demo"])
+        self.assertEqual(models[0]["sha"], hub["sha"])
+        self.assertEqual(len(models[0]["siblings"]), 2)
+        repo = api + "/" + hub["localId"]
+        self.assertEqual(
+            json.loads(self.get(repo + "/refs")[1])["branches"],
+            [{"name": "main", "ref": "refs/heads/main", "targetCommit": hub["sha"]}],
+        )
+        tree = json.loads(self.get(repo + "/tree/main?recursive=true")[1])
+        self.assertEqual(len(tree), 4)
+        self.assertTrue(all(len(item["oid"]) == 40 for item in tree))
+        self.assertEqual(
+            len(json.loads(self.get(repo + "/tree/main/a%20folder%2Fnested")[1])), 1
+        )
+        self.assertEqual(self.get(repo + "/revision/upstream-only")[0], 404)
+        self.assertEqual(self.get(repo + "/revision/" + hub["sha"])[0], 200)
+        file = "/hf/" + hub["localId"] + "/resolve/main/"
+        self.assertEqual(
+            self.get(file + "a%20folder/nested/file.txt"), (200, b"contents")
+        )
+        self.assertEqual(self.get(file + ".localface.json")[0], 404)
+        self.assertEqual(
+            self.get(file + "weights.gguf", {"Range": "bytes=2-4"}), (206, b"234")
+        )
+        conn = http.client.HTTPConnection(*self.httpd.server_address, timeout=5)
+        try:
+            for suffix, status, code in (
+                ("weights.gguf", 200, None),
+                ("absent", 404, "EntryNotFound"),
+            ):
+                conn.request("HEAD", file + suffix)
+                result = conn.getresponse()
+                self.assertEqual(result.status, status)
+                self.assertEqual(result.getheader("X-Error-Code"), code)
+                self.assertEqual(result.getheader("X-Repo-Commit"), hub["sha"])
+                if status == 200:
+                    self.assertEqual(result.getheader("Content-Length"), "10")
+                    self.assertRegex(result.getheader("ETag"), '^"[0-9a-f]{40}"$')
+                self.assertEqual(result.read(), b"")
+        finally:
+            conn.close()
+        (self.model / "weights.gguf").write_bytes(b"abcdefghij")
+        self.assertEqual(self.get(repo + "/revision/" + hub["sha"])[0], 404)
+        duplicate = server.ROOT / "Second"
+        duplicate.mkdir()
+        (duplicate / "different").touch()
+        server.save_meta(duplicate, dict(repo=hub["id"]))
+        self.assertEqual(self.get(api + "/acme/Demo")[0], 404)
+        ids = [m["id"] for m in json.loads(self.get(api)[1])]
+        self.assertIn(hub["localId"], ids)
+        self.assertEqual(len(set(ids)), 2)
+
+    def test_sdk(self):
+        try:
+            from huggingface_hub import HfApi, hf_hub_download, snapshot_download
+        except ImportError:
+            self.skipTest("Install huggingface_hub to exercise SDK downloads")
+        endpoint = "http://%s:%s/hf" % self.httpd.server_address
+        api = HfApi(endpoint=endpoint, token=False)
+        repo = next(iter(api.list_models())).id
+        info = api.model_info(repo)
+        self.assertEqual(info.id, repo)
+        self.assertTrue(api.file_exists(repo, "weights.gguf"))
+        self.assertFalse(api.file_exists(repo, "unknown.gguf"))
+        self.assertEqual(api.list_repo_files(repo), ["weights.gguf"])
+        self.assertEqual(api.get_paths_info(repo, ["weights.gguf"])[0].size, 10)
+        with tempfile.TemporaryDirectory() as cache:
+            options = dict(cache_dir=cache, token=False, endpoint=endpoint)
+            path = hf_hub_download(repo, "weights.gguf", **options)
+            self.assertEqual(Path(path).read_bytes(), b"0123456789")
+        with tempfile.TemporaryDirectory() as cache:
+            path = snapshot_download(
+                repo, cache_dir=cache, token=False, endpoint=endpoint, revision=info.sha
+            )
+            self.assertEqual((Path(path) / "weights.gguf").read_bytes(), b"0123456789")
