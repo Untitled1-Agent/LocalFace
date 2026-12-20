@@ -1,5 +1,6 @@
 """LocalFace: a LAN model library. No database or inference runtime."""
 
+import functools
 import hashlib
 import hmac
 import http.client
@@ -8,6 +9,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import socket
 import ssl
@@ -44,6 +46,80 @@ def safe(name):
     return path
 
 
+PACKAGES = json.loads(Path(__file__).with_name("packages.json").read_text())
+KINDS = ("language", "stt", "tts", "draft", "runtime", "other")
+
+
+def classify(name):
+    if name.startswith("Runtime-"):
+        return "runtime"
+    if name.startswith("STT-"):
+        return "stt"
+    if name.startswith("TTS-"):
+        return "tts"
+    if name.endswith("-DFlash2"):
+        return "draft"
+    return "language"
+
+
+def resolved(groups):
+    runtimes = [m["id"] for m in groups if m["kind"] == "runtime"]
+    for item in groups:
+        name = item["id"]
+        kind = item["kind"]
+        family = None
+        if kind in ("stt", "tts") and name in PACKAGES:
+            family = "sherpa-onnx"
+        if kind == "language":
+            if name.endswith("-oQ4e-mtp"):
+                family = "oMLX"
+            elif name.startswith(("Qwen4-", "Inkling-")) and name.endswith(
+                "-UD-Q4_K_M"
+            ):
+                family = "Splash"
+            elif name.startswith("Muse-Glimmer-"):
+                family = "llama.cpp"
+        if item["runtimes"] is None:
+            item["runtimes"] = []
+            if family:
+                prefix = "Runtime-" + family + "-"
+                preferred = next(k for k in PACKAGES if k.startswith(prefix))
+                available = next(
+                    (k for k in runtimes if k.startswith(prefix)), preferred
+                )
+                item["runtimes"] = [preferred if preferred in runtimes else available]
+        if item["draft"] is None:
+            item["draft"] = (
+                name.removesuffix("-UD-Q4_K_M") + "-DFlash2"
+                if family == "Splash"
+                else ""
+            )
+    return groups
+
+
+def settings(data):
+    out = {}
+    if "kind" in data:
+        if data["kind"] not in KINDS:
+            raise ValueError("Unknown model type")
+        out["kind"] = data["kind"]
+    if "runtimes" in data:
+        ids = data["runtimes"]
+        if not isinstance(ids, list) or not all(
+            isinstance(s, str) and "/" not in s and safe(s) for s in ids
+        ):
+            raise ValueError("Invalid runtime links")
+        out["runtimes"] = list(dict.fromkeys(ids))
+    if "draft" in data:
+        draft = data["draft"]
+        if not isinstance(draft, str) or "/" in draft:
+            raise ValueError("Invalid draft")
+        if draft:
+            safe(draft)
+        out["draft"] = draft
+    return out
+
+
 def catalog(query):
     groups = []
     for folder in sorted(ROOT.iterdir(), key=lambda p: p.name.lower()):
@@ -77,8 +153,15 @@ def catalog(query):
                 meta = {}
         except (OSError, ValueError):
             meta = {}
+        try:
+            opts = settings(meta)
+        except (ValueError, TypeError, OSError):
+            opts = {}
         item = dict(
             id=folder.name,
+            kind=opts.get("kind", classify(folder.name)),
+            runtimes=opts.get("runtimes"),
+            draft=opts.get("draft"),
             files=files,
             size=sum(f["size"] for f in files),
             **{
@@ -86,12 +169,22 @@ def catalog(query):
                 for k in ("title", "description", "repo", "revision")
             },
         )
-        if (
-            files
-            and query.casefold() in json.dumps(item, ensure_ascii=False).casefold()
-        ):
+        if files:
             groups.append(item)
-    return groups
+    return [
+        g
+        for g in resolved(groups)
+        if query.casefold() in json.dumps(g, ensure_ascii=False).casefold()
+    ]
+
+
+@functools.lru_cache(maxsize=2048)
+def checksum(path, signature):
+    with path.open("rb") as f:
+        sha = hashlib.sha256()
+        while data := f.read(4 * 1024 * 1024):
+            sha.update(data)
+        return sha.hexdigest()
 
 
 def upstream(url):
@@ -229,7 +322,14 @@ def download(data):
                         raise ValueError("Incomplete file")
                     if f.get("sha256") and sha.hexdigest() != f["sha256"].lower():
                         raise ValueError("Checksum mismatch")
-            save_meta(stage, dict(repo=repo, revision=info["revision"] if repo else ""))
+            save_meta(
+                stage,
+                dict(
+                    repo=repo,
+                    revision=info["revision"] if repo else "",
+                    **settings(data),
+                ),
+            )
             if folder.exists():
                 raise ValueError("Destination appeared during import")
             stage.rename(folder)
@@ -250,6 +350,215 @@ def download(data):
         TASK = dict(state="error", message=message)
     finally:
         LOCK.release()
+
+
+def speech_steps(model):
+    name = model["id"]
+    package = PACKAGES.get(name)
+    if (
+        not package
+        or not name.startswith(("TTS-", "STT-"))
+        or not any(f["name"] == package["name"] for f in model["files"])
+    ):
+        return ["Refer to the speech model's instructions to configure this runtime."]
+    steps = [
+        "tar -xf " + shlex.quote("./" + name + "/" + package["name"]),
+        "bin=./sherpa-onnx-v1.13.8-osx-arm64-shared/bin",
+    ]
+    if name.startswith("STT-"):
+        return steps + [
+            "Place a mono 16 kHz PCM WAV named input.wav in this folder. Change en to de for German.",
+            "w=./sherpa-onnx-whisper-turbo",
+            '"$bin/sherpa-onnx-offline" --num-threads=2 --whisper-language=en --whisper-encoder="$w/turbo-encoder.int8.onnx" --whisper-decoder="$w/turbo-decoder.int8.onnx" --tokens="$w/turbo-tokens.txt" input.wav',
+        ]
+    voice = name.removeprefix("TTS-Piper-")
+    phrase = "Guten Morgen." if voice.startswith("de") else "Good morning."
+    return steps + [
+        "v=./vits-piper-" + voice,
+        f'"$bin/sherpa-onnx-offline-tts" --num-threads=2 --vits-model="$v/{voice}.onnx" --vits-tokens="$v/tokens.txt" --vits-data-dir="$v/espeak-ng-data" --output-filename=voice.wav "{phrase}"',
+        "afplay voice.wav",
+    ]
+
+
+def splash_steps(model, draft, weights):
+    names = {f["name"] for f in draft["files"]} if draft else set()
+    if "config.json" not in names or not any(
+        n.endswith(".safetensors") and n != "mask_embedding.safetensors" for n in names
+    ):
+        return [
+            "Include the matching DFlash2 draft with config.json and all weight shards before running Splash."
+        ]
+
+    def absolute(item, path=""):
+        return '"$PWD"/' + shlex.quote(item["id"] + ("/" + path if path else ""))
+
+    projector = next(
+        (
+            f["name"]
+            for f in model["files"]
+            if "mmproj" in f["name"].lower() and f["name"].endswith(".gguf")
+        ),
+        None,
+    )
+    args = '--draft-model "$draft"'
+    lines = [
+        "Apple M3 or later, macOS 26.4 or newer and enough unified memory. Keep all GGUF shards and draft files together.",
+        "weights=" + absolute(model, weights),
+        "draft=" + absolute(draft),
+    ]
+    if projector:
+        lines.append("projector=" + absolute(model, projector))
+        args += ' --mmproj "$projector"'
+    lines += [
+        "cd splash-1.9.0-arm64-macos26",
+        "./python/bin/python3 -s -m install.local " + args + ' -- "$weights"',
+        './python/bin/python3 -s -m install.launcher serve --offline --model local/model --model-dir "$weights" '
+        + args,
+    ]
+    return lines
+
+
+def recipe(model, runtime, draft):
+    lines = [
+        "LocalFace · Apple silicon",
+        "cd ~/LocalFace",
+        "Run these steps manually from this folder. Inspect packages before opening them. Keep macOS security checks enabled.",
+        "",
+    ]
+    if model["kind"] == "runtime":
+        archive = PACKAGES.get(model["id"])
+        if archive and any(f["name"] == archive["name"] for f in model["files"]):
+            filename = shlex.quote("./" + model["id"] + "/" + archive["name"])
+            action = "open " if archive["name"].endswith(".dmg") else "tar -xf "
+            lines.append(action + filename)
+        return "\n".join(
+            lines
+            + [
+                "Runtime only. Open a linked model in LocalFace and choose Save offline for its setup instructions."
+            ]
+        )
+    if not runtime:
+        return "\n".join(
+            lines + ["Files only. Open this model with a compatible local runtime."]
+        )
+    archive = PACKAGES.get(runtime["id"])
+    if not archive or not any(f["name"] == archive["name"] for f in runtime["files"]):
+        return "\n".join(
+            lines
+            + [
+                "Custom runtime. Consult the supplied documentation for setup and compatibility."
+            ]
+        )
+    runtime_file = shlex.quote("./" + runtime["id"] + "/" + archive["name"])
+    model_dir = shlex.quote("./" + model["id"])
+    if runtime["id"].startswith("Runtime-oMLX-"):
+        return "\n".join(
+            lines
+            + [
+                "macOS 26–27. Open the disk image, copy oMLX to Applications and start it. Choose the parent folder of your MLX model as the model directory. Use local files only. A complete MLX snapshot must include its tokenizer and configuration.",
+                "open " + runtime_file,
+                "Model folder: " + model_dir,
+            ]
+        )
+    lines += ["tar -xf " + runtime_file]
+    if runtime["id"].startswith("Runtime-sherpa-onnx-"):
+        return "\n".join(lines + speech_steps(model))
+    weights = next(
+        (
+            f["name"]
+            for f in model["files"]
+            if f["name"].lower().endswith(".gguf") and "mmproj" not in f["name"].lower()
+        ),
+        None,
+    )
+    if not weights:
+        return "\n".join(lines + ["No GGUF weights found. Check model compatibility."])
+    target = shlex.quote("./" + model["id"] + "/" + weights)
+    if runtime["id"].startswith("Runtime-llama.cpp-"):
+        lines += [
+            "./llama-b13548/llama-server -m "
+            + target
+            + " --host 127.0.0.1 --port 8080",
+            "Open http://127.0.0.1:8080/ in your browser.",
+        ]
+    else:
+        lines += splash_steps(model, draft, weights)
+    return "\n".join(lines)
+
+
+RESTORE_SCRIPT = r"""#!/bin/bash
+# LocalFace only copies data. Read the instructions before running anything.
+set -euo pipefail
+umask 077
+cd "$HOME"
+mkdir -p LocalFace
+cd LocalFace
+fetch() {
+  local dest="$1" url="$2" size="$3" sha="$4" part="$1.localface-part"
+  mkdir -p "$(dirname "$dest")"
+  printf '%s\n' "$dest"
+  if [[ ! -e "$dest" ]]; then
+    if [[ ! -f "$part" || $(wc -c < "$part") -ne $size ]]; then
+      curl -q --fail --retry 2 -C - --progress-bar -o "$part" "$base/files/$url"
+    fi
+    local source="$part"
+  else
+    local source="$dest"
+  fi
+  echo 'Verifying SHA-256. Large models may take several minutes…'
+  if [[ -z "$sha" ]]; then
+    sha=$(curl -q -fsS --retry 2 "$base/sha256/$url")
+  fi
+  if [[ $(wc -c < "$source") -ne $size || $(openssl dgst -sha256 < "$source" | awk '{print $NF}') != "$sha" ]]; then
+    echo "Verification failed. Move aside $source and retry." >&2
+    exit 1
+  fi
+  if [[ "$source" == "$part" ]]; then mv -n "$part" "$dest"; fi
+}
+"""
+
+
+def restore(host, model_id, runtime_id, include_draft, guide_only=False):
+    if not re.fullmatch(r"[a-zA-Z0-9._-]+(:[0-9]{1,5})?", host):
+        raise ValueError()
+    items = {m["id"]: m for m in catalog("")}
+    model = items[model_id]
+    runtime = items[runtime_id] if runtime_id else None
+    if runtime and (
+        runtime_id not in model["runtimes"] or runtime["kind"] != "runtime"
+    ):
+        raise ValueError()
+    draft = items[model["draft"]] if include_draft else None
+    if draft and draft["kind"] != "draft":
+        raise ValueError()
+    guide = recipe(model, runtime, draft)
+    if guide_only:
+        return guide
+    commands = [RESTORE_SCRIPT, "base=" + shlex.quote("http://" + host)]
+    for item in (model, runtime, draft):
+        if not item:
+            continue
+        package = PACKAGES.get(item["id"], {})
+        for f in item["files"]:
+            sha = package.get("sha", "") if package.get("name") == f["name"] else ""
+            commands.append(
+                shlex.join(
+                    [
+                        "fetch",
+                        "./" + item["id"] + "/" + f["name"],
+                        f["url"][7:],
+                        str(f["size"]),
+                        sha,
+                    ]
+                )
+            )
+    commands += [
+        "guide=$(mktemp ./LocalFace-guide.XXXXXXXX)",
+        "printf '%s\\n' " + shlex.quote(guide) + ' > "$guide"',
+        'echo "Verified in $PWD. Next steps: $PWD/$guide"',
+        'cat "$guide"',
+    ]
+    return "\n".join(commands) + "\n"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -282,6 +591,40 @@ class Handler(BaseHTTPRequestHandler):
                 Path(__file__).with_name("index.html").read_bytes(),
                 kind="text/html; charset=utf-8",
             )
+        if u.path == "/api/packages":
+            return self.send(PACKAGES)
+        if u.path.startswith("/sha256/"):
+            try:
+                path = safe(unquote(u.path[8:]))
+                st = path.stat()
+                if not path.is_file():
+                    raise ValueError()
+                value = checksum(
+                    path, (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+                )
+                return self.send(value.encode(), kind="text/plain")
+            except (OSError, ValueError):
+                return self.send({}, 404)
+        if u.path in ("/restore.sh", "/api/guide"):
+            try:
+                params = parse_qs(u.query)
+                script = restore(
+                    self.headers.get("Host", ""),
+                    params["id"][0],
+                    params.get("runtime", [""])[0],
+                    params.get("draft", ["0"])[0] == "1",
+                    u.path == "/api/guide",
+                )
+                return self.send(
+                    script.encode(),
+                    kind="text/plain; charset=utf-8"
+                    if u.path == "/api/guide"
+                    else "application/octet-stream",
+                )
+            except (ValueError, KeyError):
+                return self.send(
+                    {"error": "Check the selected folders and runtime links."}, 400
+                )
         if u.path == "/api/models":
             return self.send(catalog(parse_qs(u.query).get("q", [""])[0]))
         if u.path == "/api/status":
@@ -348,6 +691,7 @@ class Handler(BaseHTTPRequestHandler):
             if "/" in name:
                 raise ValueError("Use a single folder name")
             folder = safe(name)
+            opts = settings(data)
             if self.path == "/api/edit" and folder.is_dir():
                 meta = next(m for m in catalog("") if m["id"] == name)
                 save_meta(
@@ -357,6 +701,9 @@ class Handler(BaseHTTPRequestHandler):
                         description=data["description"],
                         repo=meta["repo"],
                         revision=meta["revision"],
+                        kind=opts.get("kind", meta["kind"]),
+                        runtimes=opts.get("runtimes", meta["runtimes"]),
+                        draft=opts.get("draft", meta["draft"]),
                     ),
                 )
                 return self.send({"ok": True})

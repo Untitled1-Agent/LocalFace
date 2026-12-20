@@ -1,0 +1,44 @@
+{
+  "Runtime-Splash-1.9.0": {
+    "name": "splash-1.9.0-arm64-macos26.tar.gz",
+    "url": "https://github.com/incoai/splash/releases/download/1.9.0/splash-1.9.0-arm64-macos26.tar.gz",
+    "sha": "96a41123b4618e9023dbea8360a407200884be4b99f16c18652344a395a8bfe3",
+    "size": 125667850
+  },
+  "Runtime-llama.cpp-b13548": {
+    "name": "llama-b13548-bin-macos-arm64.tar.gz",
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13548/llama-b13548-bin-macos-arm64.tar.gz",
+    "sha": "f636cd17f194e4965781d7f43c45feff663b0bb81afa3563735dfd15deaa6840",
+    "size": 17874163
+  },
+  "Runtime-oMLX-0.8.7": {
+    "name": "oMLX-0.8.7-macos26-27.dmg",
+    "url": "https://github.com/jundot/omlx/releases/download/v0.8.7/oMLX-0.8.7-macos26-27.dmg",
+    "sha": "61cf3c0fceaf49dd9e0c212b01eec222296379a932f7f8014a0f96d7fa3d6131",
+    "size": 405687208
+  },
+  "Runtime-sherpa-onnx-1.13.8": {
+    "name": "sherpa-onnx-v1.13.8-osx-arm64-shared.tar.bz2",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.8/sherpa-onnx-v1.13.8-osx-arm64-shared.tar.bz2",
+    "sha": "b10e5c7e2c30ea03de9c442655d14860d9edc475c6251d58a8f5f06e913a1d56",
+    "size": 20314448
+  },
+  "STT-Whisper-Turbo": {
+    "name": "sherpa-onnx-whisper-turbo.tar.bz2",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-turbo.tar.bz2",
+    "sha": "b11acbbcd660b44a8e0df33724feb5aaa709cf65668f2823d59f656312544f22",
+    "size": 563790207
+  },
+  "TTS-Piper-en_US-lessac-high": {
+    "name": "vits-piper-en_US-lessac-high.tar.bz2",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-high.tar.bz2",
+    "sha": "8619d204c7005866fe4f420181dfa79622af6a6222389f0b0818d2af31e0db0e",
+    "size": 115545841
+  },
+  "TTS-Piper-de_DE-thorsten-high": {
+    "name": "vits-piper-de_DE-thorsten-high.tar.bz2",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-de_DE-thorsten-high.tar.bz2",
+    "sha": "dd4ed1b0d42c30a1a4862fc2b243e8044d52b8889c9ff3d1e99e92028888bc4a",
+    "size": 115591546
+  }
+}

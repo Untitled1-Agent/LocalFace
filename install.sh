@@ -10,6 +10,53 @@ templates=/boot/config/plugins/dockerMan/templates-user
 template=$templates/my-localface.xml
 icon=https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/icon.png
 webui='http://[IP]:[PORT:8090]/'
+fetch_app() {
+  curl -fsSL --retry 3 https://codeload.github.com/Untitled1-Agent/LocalFace/tar.gz/refs/heads/main -o "$stage/src.tgz"
+  tar xzf "$stage/src.tgz" -C "$stage" --strip-components=1
+}
+
+if [[ ${1:-} == --update ]]; then
+  # Only refresh the application files in the original bind mount.
+  mount=$(docker container inspect localface -f '{{range .Mounts}}{{if eq .Destination "/app"}}{{.Source}}{{end}}{{end}}')
+  [[ "$mount" == "$app/web" && -f "$mount/server.py" && -f "$mount/index.html" ]] || {
+    echo 'Expected the original LocalFace application mount. Nothing changed.'; exit 1;
+  }
+  stage=$(mktemp -d)
+  trap 'rm -rf -- "$stage"' EXIT
+  fetch_app
+  files=(server.py packages.json index.html)
+  for file in "${files[@]}"; do [[ -s "$stage/$file" ]]; done
+  docker exec localface python -c 'import json,urllib.request; assert json.load(urllib.request.urlopen("http://127.0.0.1:8090/api/status",timeout=10))["state"] in ("idle","complete","error")' || {
+    echo 'LocalFace must be running with no active imports. Nothing changed.'; exit 1;
+  }
+  backup=$(mktemp -d "$app/backup.XXXXXXXX")
+  for file in "${files[@]}"; do
+    if [[ -f "$mount/$file" ]]; then cp -p "$mount/$file" "$backup/"; fi
+  done
+  echo "Saved application backup in $backup"
+  rollback() {
+    trap - ERR
+    echo 'Update failed. Restoring application files.'
+    for file in "${files[@]}"; do
+      if [[ -f "$backup/$file" ]]; then cp -p "$backup/$file" "$mount/"; fi
+    done
+    docker restart localface
+    exit 1
+  }
+  trap rollback ERR
+  for file in "${files[@]}"; do install -m 644 "$stage/$file" "$mount/"; done
+  docker restart localface
+  for attempt in {1..20}; do
+    if docker exec localface python -c 'import json, urllib.request; assert json.load(urllib.request.urlopen("http://127.0.0.1:8090/api/packages",timeout=5))' 2>/dev/null; then
+      trap - ERR
+      echo 'Updated LocalFace. Refresh the browser.'
+      exit 0
+    fi
+    sleep 1
+  done
+  rollback
+fi
+
 port=${PORT:-8090}
 ip=${NAS_IP:-$(ip -4 route get 1.1.1.1 | awk '{for(i=1;i<NF;i++) if($i=="src") print $(i+1)}')}
 [[ "$port" =~ ^[1-9][0-9]{0,4}$ && "$port" -lt 65536 ]] || { echo "Invalid port"; exit 1; }
@@ -32,12 +79,11 @@ fi
 mkdir -p "$app"
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
-curl -fsSL --retry 3 https://codeload.github.com/Untitled1-Agent/LocalFace/tar.gz/refs/heads/main -o "$stage/src.tgz"
-tar xzf "$stage/src.tgz" -C "$stage" --strip-components=1
+fetch_app
 docker pull "$image"
 mkdir -p "$app/web"
 chmod 755 "$app/web"
-install -m 644 "$stage/server.py" "$stage/index.html" "$app/web/"
+install -m 644 "$stage/server.py" "$stage/index.html" "$stage/packages.json" "$app/web/"
 if [[ ! -s "$app/admin.env" ]]; then
   key=$(openssl rand -hex 20)
   printf 'ADMIN_KEY=%s\n' "$key" > "$app/admin.env"

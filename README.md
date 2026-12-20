@@ -26,6 +26,27 @@ The container runs as UID 99 and GID 100. Give this account write access to the 
 
 LocalFace skips hidden paths, symlinks, and files ending in `.part`, `.tmp` or `.crdownload`. Reserve `.localface.json` for descriptions and the `.localface-import-*` namespace for temporary imports. Interrupted imports are discarded on restart. One import runs at a time. Choose a new folder for each version to avoid overwriting existing models. Manage deletion through SMB.
 
+## Build an offline Mac kit
+
+**Models** holds weights, draft models and speech models. **Runtimes** holds the tools that open them. LocalFace serves the files. Your Mac runs them.
+
+1. With internet access, open **Runtimes → Add runtime**. Select just the Apple silicon packages you want, or add a custom HTTPS URL. The presets include llama.cpp, Splash, oMLX and sherpa-onnx. No software downloads until you confirm. For SMB, prefix each runtime folder with `Runtime-`.
+2. From **Models**, expand a model and choose **Edit details** to set its type, link one or more runtimes and optionally select a draft. The runtime view links back to the models that use it. Suggestions for recognized folder names are editable. A link records your intended pairing, not a compatibility guarantee.
+3. For speech, choose **Models → Add model → Direct HTTPS link** and select Whisper Turbo for speech to text or a Piper voice for text to speech. Store the sherpa-onnx runtime once for both. SMB folders starting with `STT-` and `TTS-` also appear in the corresponding filters.
+4. Before disconnecting, verify every required file is present. For GGUF, include all numbered shards and, for vision, the matching projector. For Splash, add its DFlash2 folder, including config, indexes and all weights. For MLX, include configuration and tokenizer files. Check each release's OS and memory requirements and test on the target machine.
+
+On a Mac already set up and connected to the NAS, open LocalFace. Expand one model, choose **Save offline**, select a runtime and review the included folders. Download the restore script. Inspect it, then use Terminal to run it with the actual filename.
+
+```bash
+bash ~/Downloads/LocalFace.sh
+```
+
+The script uses macOS tools and the NAS address you visited. It fetches only the listed folders, resumes partial transfers and checks SHA-256 against the [preset digest](packages.json) for recognized packages or the NAS copy for other files. Hashing large files can take several minutes. Only use a trusted network. Checksums delivered over the same HTTP connection do not authenticate the server.
+
+The files and a plain-text setup guide are saved under `~/LocalFace`. Follow the guide manually. LocalFace never executes a downloaded model or runtime. Keep normal macOS protections enabled. Device activation, first-launch security checks, licensing and some third-party runtimes may require internet. Test the actual setup before relying on it offline. Custom runtimes need their own instructions.
+
+Scripts reference the selected files by path. Keep the NAS address and folders unchanged during recovery. If verification fails, inspect and move aside the conflicting file or partial transfer and run the script again. Matching files are reused.
+
 ## Download from another device
 
 Search the library, expand a model, then click a filename or **Copy link**. For assistants and scripts, use the JSON API. Replace the sample host and filenames.
@@ -41,10 +62,16 @@ Use the URL returned in each file's `url` field, prefixed with the server addres
 | Method and route | Purpose |
 | --- | --- |
 | GET /api/models | List model directories with file URLs, optional search via q |
+| GET /api/packages | Optional Apple silicon presets |
+| GET /api/guide?id=ID&runtime=RUNTIME&draft=1 | Local setup steps for the selected linked folders |
+| GET /restore.sh?id=ID&runtime=RUNTIME&draft=1 | Download a transfer script. Omit runtime or draft to skip them |
+| GET /sha256/ID/FILE | SHA-256 digest of one stored file |
 | GET /api/status | Inspect current or last import |
 | POST /api/preview | Send repo to list available files and revision |
 | POST /api/import | Send id, repo, revision and files (array of paths), or id, url, filename and optional sha256 |
 | POST /api/edit | Send id, title and description |
+
+Model records also expose `kind` (language, draft, stt, tts, runtime or other), `runtimes` (a list of folder IDs) and `draft` (one folder ID or an empty string). These optional fields are accepted on import and edit. URL-encode IDs in links.
 
 POST requests take JSON and the `X-Admin-Key` header. The API uses a local folder ID. It does not intercept Hugging Face client requests or support private repositories.
 
@@ -62,7 +89,15 @@ Refresh **Docker** after installation. Click the green LocalFace icon for **WebU
 
 **Already have the template?** The installer stops before overwriting it. To restore a removed container with your saved settings, use **Docker → Add Container**, pick the saved `localface` template and apply it. The appdata directory must still contain the application and key.
 
-To update the application while retaining your template, stop the container, back up `appdata/localface/web`, replace `server.py` and `index.html` there with the matching files from this repository, and start the container again. Both files need to be readable by UID 99. Restore the backup if startup fails.
+### Upgrade the running application
+
+Let transfers finish and leave the original `localface` container running. Avoid starting any new imports. Run this command in the Unraid web console.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/install.sh | bash -s -- --update
+```
+
+This checks for the original application mount and idle importer, backs up the app files, refreshes them and restarts the same container. It keeps your admin key, template, models and custom port. If the startup check fails, the installer attempts to restore the previous files. If interrupted, copy the files from the printed backup folder to `appdata/localface/web` and restart the container.
 
 Check `docker logs localface` if startup fails. To uninstall, remove the container and optionally its saved template and LocalFace appdata folder. The share remains.
 

@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 import secrets
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -98,3 +99,74 @@ class Library(unittest.TestCase):
             self.assertEqual(server.TASK["state"], "error")
             self.assertEqual(list(server.ROOT.iterdir()), [self.model])
             self.assertFalse(server.LOCK.locked())
+
+    def test_links(self):
+        for name in (
+            "Qwen4-Demo-UD-Q4_K_M",
+            "Qwen4-Demo-DFlash2",
+            "Runtime-Splash-1.9.0",
+            "STT-Whisper-Turbo",
+            "TTS-Piper-en_US-lessac-high",
+        ):
+            folder = server.ROOT / name
+            folder.mkdir()
+            (folder / "weights.gguf").touch()
+        model = server.catalog("Qwen4-Demo-UD")[0]
+        self.assertEqual(model["draft"], "Qwen4-Demo-DFlash2")
+        self.assertEqual(model["runtimes"], ["Runtime-Splash-1.9.0"])
+        self.assertEqual(server.catalog("STT-Whisper")[0]["kind"], "stt")
+        self.assertEqual(
+            server.catalog("TTS-Piper")[0]["runtimes"], ["Runtime-sherpa-onnx-1.13.8"]
+        )
+        patch = {
+            "id": "Sample",
+            "title": "Test",
+            "description": "",
+            "kind": "language",
+            "runtimes": ["Runtime-Splash-1.9.0"],
+            "draft": "Qwen4-Demo-DFlash2",
+        }
+        self.assertEqual(
+            self.get("/api/edit", {"X-Admin-Key": server.KEY}, patch)[0], 200
+        )
+        self.assertEqual(server.catalog("Sample")[0]["runtimes"], patch["runtimes"])
+        self.assertEqual(self.get("/restore.sh?id=Sample&runtime=other")[0], 400)
+        self.assertEqual(
+            self.get("/api/guide?id=Sample&runtime=Runtime-Splash-1.9.0&draft=1")[0],
+            200,
+        )
+
+    def test_offline_roundtrip(self):
+        nested = self.model / "a folder"
+        nested.mkdir()
+        (nested / "it's a file.bin").write_bytes(b"abc")
+        runtime = server.ROOT / "Runtime-Example"
+        runtime.mkdir()
+        (runtime / "run").write_bytes(b"test data")
+        server.save_meta(self.model, dict(runtimes=[runtime.name]))
+        code, script = self.get("/restore.sh?id=Sample&runtime=Runtime-Example")
+        self.assertEqual(code, 200)
+        self.assertNotIn(b"https://", script)
+        with tempfile.TemporaryDirectory() as home:
+            folder = Path(home) / "LocalFace" / "Sample"
+            folder.mkdir(parents=True)
+            (folder / "weights.gguf.localface-part").write_bytes(b"0123")
+            run = lambda: subprocess.run(
+                ["bash"],
+                input=script,
+                env=dict(os.environ, HOME=home),
+                capture_output=True,
+                timeout=10,
+            )
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((folder / "weights.gguf").read_bytes(), b"0123456789")
+            self.assertEqual(
+                (folder / "a folder" / "it's a file.bin").read_bytes(), b"abc"
+            )
+            self.assertEqual(
+                (folder.parent / runtime.name / "run").read_bytes(), b"test data"
+            )
+            (folder / "weights.gguf").write_bytes(b"changed")
+            self.assertNotEqual(run().returncode, 0)
+            self.assertEqual((folder / "weights.gguf").read_bytes(), b"changed")

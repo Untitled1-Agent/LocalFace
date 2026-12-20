@@ -28,7 +28,7 @@ docker() {
     if [[ $1 == run ]]; then printf '%s\\n' "$@" > arguments; fi
 }
 curl() { return 0; }
-tar() { touch "$stage/index.html" "$stage/server.py"; }
+tar() { echo stub > "$stage/index.html"; echo stub > "$stage/server.py"; echo stub > "$stage/packages.json"; }
 """
             text = Path("install.sh").read_text()
             script = mocks + text.replace("/mnt/user", work + "/mnt/user").replace(
@@ -90,3 +90,38 @@ tar() { touch "$stage/index.html" "$stage/server.py"; }
             )
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(template.read_text(), "custom settings")
+
+            # The upgrade path refreshes only application files, never settings.
+            html = data / "web/index.html"
+            html.write_text("before")
+            update = """
+docker() {
+    case "$1" in
+      container) echo "$PWD/mnt/user/appdata/localface/web";;
+      exec) if [[ "${FAIL:-0}" == 1 && "$*" == *packages* ]]; then return 1; fi;;
+      restart) echo restart >> restarts;;
+      *) return 2;;
+    esac
+}
+sleep() { :; }
+"""
+            upgrade = script.replace(
+                "# Run from", update.replace("$PWD", work) + "\n# Run from"
+            )
+            for fail in ("1", "0"):
+                result = subprocess.run(
+                    ["bash", "-c", upgrade, "installer", "--update"],
+                    cwd=root,
+                    env=dict(env, FAIL=fail),
+                    stdout=subprocess.DEVNULL,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, int(fail))
+                self.assertEqual(
+                    html.read_text().strip(), "before" if fail == "1" else "stub"
+                )
+                self.assertEqual(template.read_text(), "custom settings")
+                self.assertEqual(
+                    (data / "admin.env").read_text(), "ADMIN_KEY=test-placeholder\n"
+                )
+                self.assertTrue((library / "example").exists())

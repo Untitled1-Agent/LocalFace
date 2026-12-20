@@ -563,6 +563,85 @@
         font-size: 16px;
       }
     }
+
+    .switch {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin: 22px 0 0;
+    }
+    .switch button {
+      border: 0;
+      background: transparent;
+      color: #48675d;
+    }
+    .switch button[aria-pressed="true"] {
+      background: #dcece2;
+      color: #144f3d;
+    }
+    .switch select {
+      width: auto;
+      margin-left: auto;
+      border: none;
+      background: transparent;
+      font-size: 14px;
+    }
+    .toolbar {
+      margin-top: 13px;
+    }
+    #kitName,
+    #included,
+    #steps,
+    #links {
+      overflow-wrap: anywhere;
+    }
+    #steps {
+      white-space: pre-wrap;
+      background: #f2f6f3;
+      padding: 14px;
+      margin: 0;
+      font: 13px/1.6 monospace;
+    }
+    #instructions summary {
+      font-weight: 550;
+      padding: 14px;
+      justify-content: space-between;
+    }
+    #script {
+      display: flex;
+      margin-top: 18px;
+    }
+    #size {
+      font-size: 14px;
+      font-weight: 600;
+      color: #16604d;
+    }
+    .links .primary {
+      margin-left: auto;
+      min-height: 34px;
+    }
+    #targets label {
+      font-weight: 400;
+      margin: 6px 0;
+    }
+    #links {
+      margin: 14px 0;
+      padding: 14px 16px;
+      border: 1px solid #dfe8df;
+      border-radius: 12px;
+    }
+    #links > small {
+      font-weight: 600;
+    }
+    @media (max-width: 500px) {
+      .switch button {
+        padding: 9px 10px;
+      }
+      .switch select {
+        max-width: 38%;
+        padding: 8px 0;
+      }
+    }
   </style>
   <header>
     <nav>
@@ -607,10 +686,17 @@
         <g id="waves" fill="none" stroke="url(#thread)" stroke-width="1.1"></g>
       </svg>
       <div>
-        <h1>Model library</h1>
+        <h1 id="libraryTitle">Model library</h1>
         <div id="status">Reading shared folders…</div>
       </div>
     </section>
+    <div class="switch">
+      <button id="models" aria-pressed="true">Models</button
+      ><button id="runtimes" aria-pressed="false">Runtimes</button
+      ><select aria-label="Model type" id="category">
+        <option value="">All types</option>
+      </select>
+    </div>
     <div class="toolbar">
       <div class="search">
         <svg
@@ -640,10 +726,42 @@
     <div id="notice" role="status" hidden></div>
     <div id="library"></div>
     <footer class="muted">
-      Copy a model folder into your models share to add it here.
+      <span id="footnote"
+        >Copy model folders into the share to add them here.</span
+      >
       <a href="/api/models">View JSON</a>
     </footer>
   </main>
+  <dialog id="kit" aria-labelledby="kitName">
+    <div class="row">
+      <h2 class="grow" id="kitName"></h2>
+      <button id="done" aria-label="Close">✕</button>
+    </div>
+    <p class="muted">Offline recovery · Apple silicon</p>
+    <label id="engineBox">Include runtime<select id="engine"></select></label>
+    <label id="draftBox"
+      ><input id="withDraft" type="checkbox" /> Include
+      <span id="draftName"></span
+    ></label>
+    <ul id="included"></ul>
+    <div id="size"></div>
+    <p>
+      Save the script, inspect it and run
+      <code>bash ~/Downloads/LocalFace.sh</code> in Terminal while connected to
+      this NAS. Use the actual filename if your browser renames it.
+    </p>
+    <p class="muted">
+      It copies files to ~/LocalFace and checks SHA-256. It never installs or
+      launches software. No internet needed. Keep extra space for unpacking.
+    </p>
+    <details id="instructions">
+      <summary>Setup after download</summary>
+      <pre id="steps"></pre>
+    </details>
+    <a id="script" download="LocalFace.sh" class="primary"
+      >Download restore script</a
+    >
+  </dialog>
   <dialog id="modal">
     <form id="form">
       <div class="row">
@@ -686,6 +804,10 @@
           </div>
         </div>
         <div id="direct" hidden>
+          <label for="preset">Apple silicon packages</label
+          ><select id="preset">
+            <option value="">Custom URL</option>
+          </select>
           <label for="url">File URL</label
           ><input id="url" placeholder="https://…" /><label for="filename"
             >Filename</label
@@ -715,6 +837,13 @@
             for="desc"
             >Description</label
           ><textarea rows="3" id="desc"></textarea>
+        </div>
+        <label for="kind">Library type</label
+        ><select id="kind"></select>
+        <div id="links">
+          <small>Linked runtimes</small>
+          <div id="targets"></div>
+          <label id="draftLabel">Draft model<select id="draft"></select></label>
         </div>
         <p id="error" role="alert"></p>
         <button class="primary" id="submit">Download to NAS</button>
@@ -773,14 +902,237 @@
       if (!r.ok) throw Error(result.error || "Request failed");
       return result;
     }
+    const labels = {
+      language: "Language",
+      draft: "Draft",
+      runtime: "Runtime",
+      stt: "Speech to text",
+      tts: "Text to speech",
+      other: "Other",
+    };
+    let section = "models",
+      packages = {};
+    const isEngine = (m) => m.kind === "runtime",
+      find = (id) => models.find((m) => m.id === id);
+    for (const [id, title] of Object.entries(labels)) {
+      $("kind").add(new Option(title, id));
+      if (id !== "runtime") $("category").add(new Option(title, id));
+    }
+    const reverse = (m) =>
+      models.filter((a) =>
+        isEngine(m) ? a.runtimes.includes(m.id) : a.draft === m.id,
+      );
+    function switchTab(tab) {
+      section = tab;
+      $("search").value = "";
+      $("category").value = "";
+      $("category").hidden = section === "runtimes";
+      $("add").textContent =
+        section === "models" ? "＋ Add model" : "＋ Add runtime";
+      for (const n of ["models", "runtimes"])
+        $(n).setAttribute("aria-pressed", n === section);
+      $("libraryTitle").textContent =
+        section === "models" ? "Model library" : "Runtimes";
+      $("footnote").textContent =
+        section === "models"
+          ? "Copy model folders into the share to add them here."
+          : "Prefix shared folders with Runtime- to list them here.";
+      render();
+    }
+    $("models").onclick = () => switchTab("models");
+    $("runtimes").onclick = () => switchTab("runtimes");
+    $("category").onchange = render;
+    function jump(item) {
+      switchTab(isEngine(item) ? "runtimes" : "models");
+      const node = [...$("library").children].find(
+        (d) => d.dataset.id === item.id,
+      );
+      if (node) {
+        node.open = true;
+        node.querySelector("summary").focus();
+        node.scrollIntoView({ block: "start" });
+      }
+    }
+    function linked(m, container) {
+      const back = reverse(m);
+      const row = el("div", "", "file links");
+      const add = (id, kind) => {
+        const item = find(id);
+        if (item && item.kind === kind) {
+          const link = el("button", item.title || id);
+          link.onclick = () => jump(item);
+          row.append(link);
+        } else {
+          row.append(el("small", "Missing " + kind + " · " + id));
+        }
+      };
+      if (!isEngine(m)) {
+        if (m.runtimes.length) row.append(el("small", "Runs with"));
+        for (const id of m.runtimes) add(id, "runtime");
+        if (m.draft) {
+          row.append(el("small", "Draft"));
+          add(m.draft, "draft");
+        }
+      }
+      if (back.length) {
+        row.append(el("small", "Used by"));
+        for (const related of back) add(related.id, related.kind);
+      }
+      if (!row.children.length)
+        row.append(
+          el(
+            "small",
+            isEngine(m)
+              ? "Edit a model to link this runtime."
+              : "Choose a runtime in Edit details.",
+          ),
+        );
+      const restore = el(
+        "button",
+        isEngine(m) ? "Save runtime" : "Save offline",
+        "primary",
+      );
+      restore.onclick = () => openKit(m);
+      row.append(restore);
+      container.append(row);
+    }
+    let request = 0;
+    function openKit(m) {
+      const runtime = $("engine"),
+        draft = $("withDraft");
+      const engines = m.runtimes.map(find).filter((a) => a && isEngine(a));
+      runtime.replaceChildren(
+        ...engines.map((a) => new Option(a.title || a.id, a.id)),
+        new Option("Files only", ""),
+      );
+      $("engineBox").hidden = !engines.length;
+      const draftModel = find(m.draft);
+      draft.checked = draftModel?.kind === "draft";
+      $("draftBox").hidden = !draft.checked;
+      $("kitName").textContent = m.title || m.id;
+      $("draftName").textContent = m.draft;
+
+      const update = async () => {
+        const round = ++request;
+        const bundle = [
+          m,
+          find(runtime.value),
+          draft.checked && draftModel,
+        ].filter(Boolean);
+        const params = new URLSearchParams({
+          id: m.id,
+          runtime: runtime.value,
+          draft: draft.checked ? "1" : "0",
+        });
+        $("size").textContent =
+          bytes(bundle.reduce((sum, a) => sum + a.size, 0)) +
+          " · " +
+          bundle.reduce((sum, a) => sum + a.files.length, 0) +
+          " files";
+        $("included").replaceChildren(...bundle.map((a) => el("li", a.id)));
+        $("script").href = "/restore.sh?" + params;
+        $("steps").textContent = "Loading instructions…";
+        try {
+          const r = await fetch("/api/guide?" + params);
+          if (!r.ok) throw Error();
+          const guide = await r.text();
+          if (round === request) $("steps").textContent = guide;
+        } catch {
+          if (round === request)
+            $("steps").textContent =
+              "Check the library connection and reopen this guide.";
+        }
+      };
+      runtime.onchange = draft.onchange = update;
+      $("instructions").open = false;
+      update();
+      $("kit").showModal();
+    }
+    $("done").onclick = () => $("kit").close();
+    function setLinks() {
+      const enabled = ["language", "tts", "stt", "other"].includes(val("kind"));
+      $("links").hidden = !enabled;
+      $("draftLabel").hidden = val("kind") !== "language";
+    }
+    function loadLinks(m) {
+      const ids = new Set(m?.runtimes || []);
+      $("targets").replaceChildren();
+      for (const id of new Set([
+        ...models.filter(isEngine).map((x) => x.id),
+        ...ids,
+      ])) {
+        if (id === m?.id) continue;
+        const line = el("label", "", "row"),
+          c = document.createElement("input");
+        c.type = "checkbox";
+        c.value = id;
+        c.checked = ids.has(id);
+        line.append(c, el("span", find(id)?.title || id, "grow"));
+        $("targets").append(line);
+      }
+      if (!$("targets").children.length)
+        $("targets").append(
+          el("small", "Add a runtime from the Runtimes tab first."),
+        );
+      $("draft").replaceChildren(new Option("No draft", ""));
+      for (const id of new Set([
+        ...models.filter((x) => x.kind === "draft").map((x) => x.id),
+        m?.draft,
+      ])) {
+        if (id && id !== m?.id)
+          $("draft").add(new Option(find(id)?.title || id, id));
+      }
+      $("draft").value = m?.draft || "";
+      setLinks();
+    }
+    $("kind").onchange = setLinks;
+    function options() {
+      const kind = val("kind");
+      const runtimes = $("links").hidden
+        ? []
+        : [...$("targets").querySelectorAll(":checked")].map((c) => c.value);
+      const draft = kind === "language" ? val("draft") : "";
+      return { kind, runtimes, draft };
+    }
+    function loadPackage() {
+      const id = val("preset"),
+        pack = packages[id];
+      if (!pack) return;
+      $("folder").value = id;
+      $("url").value = pack.url;
+      $("sha").value = pack.sha;
+      $("filename").value = pack.name;
+      $("kind").value = id.startsWith("Runtime-")
+        ? "runtime"
+        : id.startsWith("TTS-")
+          ? "tts"
+          : "stt";
+      loadLinks({
+        runtimes:
+          val("kind") === "runtime" ? [] : ["Runtime-sherpa-onnx-1.13.8"],
+      });
+    }
+    $("preset").onchange = loadPackage;
+    api("packages")
+      .then((list) => {
+        packages = list;
+      })
+      .catch(() => {});
+
     function render() {
       const box = $("library"),
         open = new Set(
           [...box.querySelectorAll("details[open]")].map((d) => d.dataset.id),
         );
       box.replaceChildren();
-      const q = val("search").toLowerCase();
-      const sorted = [...models],
+      const q = val("search").toLowerCase(),
+        filtered = q || val("category"),
+        noun = section === "models" ? "model" : "runtime";
+      const sorted = models.filter(
+          (m) =>
+            isEngine(m) === (section === "runtimes") &&
+            (!val("category") || val("category") === m.kind),
+        ),
         latest = (m) => m.files.reduce((n, f) => Math.max(n, f.modified), 0);
       const sort = $("sort").selectedIndex;
       sorted.sort((a, b) =>
@@ -805,19 +1157,26 @@
         d.dataset.id = m.id;
         d.open = open.has(m.id);
         const ext = m.files.map((f) => f.name.split(".").pop().toLowerCase());
-        const kind = ext.includes("gguf")
-          ? "GGUF"
-          : ext.includes("safetensors")
-            ? "SAFE"
-            : ext.includes("onnx")
-              ? "ONNX"
-              : "FILES";
+        const kind = isEngine(m)
+          ? "RUN"
+          : m.kind === "tts"
+            ? "TTS"
+            : m.kind === "stt"
+              ? "STT"
+              : ext.includes("gguf")
+                ? "GGUF"
+                : ext.includes("safetensors")
+                  ? "SAFE"
+                  : ext.includes("onnx")
+                    ? "ONNX"
+                    : "FILES";
         label.append(
           el("strong", m.title || m.id),
           el(
             "div",
             [
-              m.repo || "Local",
+              labels[m.kind],
+              m.repo,
               n + " file" + (n === 1 ? "" : "s"),
               m.description,
             ]
@@ -828,6 +1187,9 @@
         );
         const badge = el("span", kind, "badge");
         const palette = {
+          RUN: ["#e3ebfe", "#234385"],
+          STT: ["#caeee8", "#185349"],
+          TTS: ["#ffe1dc", "#943823"],
           GGUF: ["#ddf5d6", "#1b583e"],
           SAFE: ["#eee6ff", "#58398f"],
           ONNX: ["#ffebc7", "#764017"],
@@ -852,6 +1214,7 @@
           edit,
         );
         d.append(info);
+        linked(m, d);
         for (const f of m.files) {
           const row = el("div", "", "file"),
             a = el("a", f.name, "grow"),
@@ -873,7 +1236,10 @@
       }
       if (!box.children.length) {
         const hint = el("div", "", "hint"),
-          action = el("button", q ? "Clear search" : "Add your first model");
+          action = el(
+            "button",
+            filtered ? "Clear filters" : "Add your first " + noun,
+          );
         const mark = document.createElementNS(
           "http://www.w3.org/2000/svg",
           "svg",
@@ -883,7 +1249,8 @@
         mark.innerHTML =
           '<path fill="#d0edbd" d="M4 20h56l-7 29H11z"/><path stroke="currentColor" stroke-linejoin="round" fill="none" stroke-width="2.4" d="M7 31V11q0-5 5-5h12l6 7h21q6 0 6 5v8M4 22h56l-7 24H11zM26 33h12"/>';
         action.onclick = () => {
-          if (q) {
+          if (filtered) {
+            $("category").value = "";
             $("search").value = "";
             render();
             $("search").focus();
@@ -891,23 +1258,33 @@
         };
         hint.append(
           mark,
-          el("h2", q ? "No matching models" : "Give your models a home"),
+          el(
+            "h2",
+            filtered
+              ? "No matching " + section
+              : noun === "model"
+                ? "Give your models a home"
+                : "Keep the tools to run them",
+          ),
           el(
             "p",
-            q
-              ? "Try another model name or filename."
-              : "Choose files from Hugging Face, paste a download link, or bring a folder over from your computer.",
+            filtered
+              ? "Try another name, type or filename."
+              : noun === "runtime"
+                ? "Choose one runtime archive for your Mac or bring your own. Link it from the model’s details."
+                : "Choose files from Hugging Face, paste a download link, or bring a folder over from your computer.",
           ),
           action,
         );
         box.append(hint);
       }
       $("status").textContent =
-        models.length +
-        " model" +
-        (models.length === 1 ? "" : "s") +
+        sorted.length +
+        " " +
+        noun +
+        (sorted.length === 1 ? "" : "s") +
         " · " +
-        bytes(models.reduce((a, m) => a + m.size, 0)) +
+        bytes(sorted.reduce((a, m) => a + m.size, 0)) +
         " stored";
     }
     async function refresh() {
@@ -945,11 +1322,26 @@
       for (const x of ["folder", "repo", "url", "filename", "sha"])
         $(x).value = "";
       $("error").textContent = "";
-      $("source").selectedIndex = 0;
+      const runtime = section === "runtimes";
+      $("source").selectedIndex = !m && runtime ? 1 : 0;
+      $("kind").value =
+        m?.kind || (runtime ? "runtime" : val("category") || "language");
+      loadLinks(m);
+      $("preset").replaceChildren(new Option("Custom URL", ""));
+      for (const [id, p] of Object.entries(packages)) {
+        if (id.startsWith("Runtime-") === runtime)
+          $("preset").add(
+            new Option(id.replace(/^Runtime-/, "") + " · " + bytes(p.size), id),
+          );
+      }
       source();
       $("imports").hidden = $("new").hidden = !!m;
       $("edit").hidden = !m;
-      $("heading").textContent = m ? "Edit details" : "Add model";
+      $("heading").textContent = m
+        ? "Edit details"
+        : runtime
+          ? "Add runtime"
+          : "Add model";
       $("submit").textContent = m ? "Save changes" : "Download to NAS";
       $("title").value = m?.title || "";
       $("desc").value = m?.description || "";
@@ -1009,11 +1401,14 @@
         if (editing)
           await api("edit", {
             id: editing.id,
+            ...options(),
             title: val("title"),
             description: val("desc"),
           });
         else {
-          let data = { id: val("folder") };
+          let data = { id: val("folder"), ...options() };
+          if (!data.runtimes.length) delete data.runtimes;
+          if (!data.draft) delete data.draft;
           if (!data.id) throw Error("Choose a new folder name");
           if ($("source").selectedIndex === 0) {
             if (!preview || preview.repo !== val("repo") || !checked().length)
