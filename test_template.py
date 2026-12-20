@@ -1,0 +1,92 @@
+"""Rehearse the installer against an isolated share and flash directory."""
+
+import os
+import shlex
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from xml.etree import ElementTree
+
+
+class TemplateTest(unittest.TestCase):
+    def test_installer(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "boot/config/plugins").mkdir(parents=True)
+            data = root / "mnt/user/appdata/localface"
+            data.mkdir(parents=True)
+            (data / "admin.env").write_text("ADMIN_KEY=test-placeholder\n")
+            library = root / "mnt/user/models"
+            library.mkdir()
+            (library / "example").touch()
+            env = dict(os.environ, NAS_IP="10.0.0.1", PORT="9001")
+            # No real network, Docker or system paths. Keep generated CLI arguments.
+            mocks = """
+docker() {
+    if [[ $1 == container ]]; then return 1; fi
+    if [[ $1 == run ]]; then printf '%s\\n' "$@" > arguments; fi
+}
+curl() { return 0; }
+tar() { touch "$stage/index.html" "$stage/server.py"; }
+"""
+            text = Path("install.sh").read_text()
+            script = mocks + text.replace("/mnt/user", work + "/mnt/user").replace(
+                "/boot/config", work + "/boot/config"
+            )
+            subprocess.run(
+                ["bash", "-c", script],
+                cwd=root,
+                env=env,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                timeout=10,
+            )
+            template = (
+                root / "boot/config/plugins/dockerMan/templates-user/my-localface.xml"
+            )
+            xml = ElementTree.parse(template).getroot()
+            self.assertEqual(xml.get("version"), "2")
+            self.assertEqual(xml.findtext("Name"), "localface")
+            args = (root / "arguments").read_text().splitlines()
+            self.assertIn("net.unraid.docker.managed=dockerman", args)
+            self.assertEqual(xml.findtext("WebUI"), "http://[IP]:[PORT:8090]/")
+            for tag in ("Icon", "WebUI"):
+                self.assertIn(
+                    f"net.unraid.docker.{tag.lower()}={xml.findtext(tag)}", args
+                )
+            self.assertTrue(xml.findtext("Icon").endswith("/icon.png"))
+            self.assertTrue(Path("icon.png").read_bytes().startswith(b"\x89PNG"))
+            image = xml.findtext("Repository")
+            self.assertNotIn("@", image)
+            self.assertEqual(
+                args[args.index(image) + 1 :], shlex.split(xml.findtext("PostArgs"))
+            )
+            extra = shlex.split(xml.findtext("ExtraParams"))
+            self.assertIn("10.0.0.1:9001:8090/tcp", extra)
+            self.assertEqual(
+                extra[extra.index("--env-file") + 1], str(data / "admin.env")
+            )
+            self.assertNotIn("test-placeholder", template.read_text())
+            self.assertEqual(extra, args[args.index("--user") : args.index("-v")])
+            self.assertEqual(xml.findtext("Network"), "bridge")
+            self.assertEqual(
+                {c.get("Target") for c in xml.findall("Config")}, {"/models", "/app"}
+            )
+            for c in xml.findall("Config"):
+                self.assertEqual(c.get("Default"), c.text)
+                self.assertIn(f"{c.text}:{c.get('Target')}:{c.get('Mode')}", args)
+            self.assertTrue((library / "example").exists())
+            self.assertEqual(
+                (data / "admin.env").read_text(), "ADMIN_KEY=test-placeholder\n"
+            )
+            template.write_text("custom settings")
+            result = subprocess.run(
+                ["bash", "-c", script],
+                cwd=root,
+                env=env,
+                stdout=subprocess.DEVNULL,
+                timeout=10,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(template.read_text(), "custom settings")

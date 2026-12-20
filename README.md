@@ -48,8 +48,22 @@ Use the URL returned in each file's `url` field, prefixed with the server addres
 
 POST requests take JSON and the `X-Admin-Key` header. The API uses a local folder ID. It does not intercept Hugging Face client requests or support private repositories.
 
-## Maintenance
+## Manage in Unraid
 
-Check `docker logs localface` if startup fails. To update, let imports finish, stop and remove only the LocalFace container from Unraid's Docker tab, then run the installer again. Keep the models and appdata directories. To uninstall, remove the container and optionally the LocalFace appdata folder. The share remains.
+Refresh **Docker** after installation. Click the green LocalFace icon for **WebUI** or **Edit**. Unraid stores your local template in `/boot/config/plugins/dockerMan/templates-user/my-localface.xml`. This is a private Docker template on your server. It takes no additional container or plugin.
+
+- **Model library** sets the host folder mounted at `/models`. Changing it switches libraries without moving files.
+- **Advanced View → Extra Parameters** contains `--publish LAN-IP:8090:8090/tcp`. Change only the first port to select a new host port. Keep the LAN address, the final container port, and all other arguments intact. Keep **Bridge** networking. On multi-interface systems, set **WebUI** to the chosen LAN IP in place of `[IP]` if necessary.
+- **Application files** points to the installed code. The key stays in `admin.env`. Keep that file and the matching `--env-file` argument. Unraid's image update checks cover the Python runtime only.
+
+### Existing installations and recovery
+
+**Moving from an older installation without a template?** Let downloads finish. Note any custom IP and port, then stop and remove only the `localface` container. Keep both appdata and models. Run the same install command with your original IP and port if customized. It reuses your admin key and existing models.
+
+**Already have the template?** The installer stops before overwriting it. To restore a removed container with your saved settings, use **Docker → Add Container**, pick the saved `localface` template and apply it. The appdata directory must still contain the application and key.
+
+To update the application while retaining your template, stop the container, back up `appdata/localface/web`, replace `server.py` and `index.html` there with the matching files from this repository, and start the container again. Both files need to be readable by UID 99. Restore the backup if startup fails.
+
+Check `docker logs localface` if startup fails. To uninstall, remove the container and optionally its saved template and LocalFace appdata folder. The share remains.
 
 The service uses Python 3.13 and its standard library. Run `python3 -m unittest -v` for local tests. [MIT license](LICENSE).
