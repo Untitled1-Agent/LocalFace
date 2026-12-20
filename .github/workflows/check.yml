@@ -1,0 +1,19 @@
+name: LocalFace checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash -n install.sh
+      - run: python3 -m unittest -v
+      - run: |
+          node -e "const html=require('fs').readFileSync('index.html','utf8');new Function(html.split('<script>')[1].split('</script>')[0])"

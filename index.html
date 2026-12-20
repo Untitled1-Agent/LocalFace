@@ -1,0 +1,1110 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>LocalFace · Model library</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: #222a29;
+      background: #f8f9f6;
+      font:
+        15px/1.5 system-ui,
+        sans-serif;
+    }
+    header {
+      background: white;
+      border-bottom: 1px solid #dfe4de;
+    }
+    nav,
+    main {
+      max-width: 1120px;
+      padding: 0 5%;
+      margin: auto;
+    }
+    nav,
+    .row,
+    summary,
+    .file,
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    nav {
+      height: 80px;
+      justify-content: space-between;
+    }
+    .brand {
+      font-size: 23px;
+      letter-spacing: -1px;
+      font-weight: 750;
+    }
+    .brand svg {
+      width: 39px;
+    }
+    main {
+      padding-top: 48px;
+      padding-bottom: 60px;
+    }
+    h1 {
+      font-size: clamp(28px, 5vw, 39px);
+      letter-spacing: -1.6px;
+      margin: 0;
+    }
+    h2 {
+      margin: 0;
+      font-size: 23px;
+      letter-spacing: -0.7px;
+    }
+    button,
+    input,
+    textarea,
+    select {
+      font: inherit;
+      color: inherit;
+      padding: 10px 14px;
+      border: 1px solid #d6ddd8;
+      border-radius: 10px;
+      background: white;
+      max-width: 100%;
+    }
+    button {
+      cursor: pointer;
+      font-weight: 550;
+      font-size: 14px;
+    }
+    button:hover {
+      border-color: #168167;
+      color: #07604e;
+    }
+    .primary {
+      background: #136853;
+      color: white;
+      border: 1px solid #136853;
+    }
+    .primary:hover {
+      color: white;
+      background: #07483c;
+    }
+    input:not([type="checkbox"]),
+    textarea,
+    select {
+      width: 100%;
+    }
+    input[type="checkbox"] {
+      accent-color: #136853;
+    }
+    input:focus,
+    textarea:focus {
+      outline: 2px solid #86c3b4;
+    }
+    #search {
+      background: white;
+      padding: 13px 18px;
+      margin: 24px 0;
+    }
+    details,
+    dialog,
+    .hint {
+      background: white;
+      border: 1px solid #dee4de;
+      border-radius: 16px;
+      margin-bottom: 12px;
+    }
+    details[open] {
+      border-color: #97bcaf;
+    }
+    summary {
+      cursor: pointer;
+      padding: 20px;
+      list-style: none;
+    }
+    summary::-webkit-details-marker {
+      display: none;
+    }
+    summary:after {
+      content: "＋";
+      color: #52645f;
+      font-size: 20px;
+    }
+    details[open] summary:after {
+      content: "−";
+    }
+    .grow {
+      flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    strong {
+      font-size: 17px;
+    }
+    small,
+    .muted {
+      color: #667570;
+      font-size: 13px;
+    }
+    .badge {
+      color: #075b49;
+      background: #e4f2eb;
+      font: 600 12px monospace;
+      border-radius: 9px;
+      padding: 10px;
+      min-width: 64px;
+      text-align: center;
+    }
+    .file {
+      padding: 13px 20px;
+      border-top: 1px solid #edf0ec;
+      flex-wrap: wrap;
+    }
+    a {
+      color: #116551;
+      text-decoration: none;
+      overflow-wrap: anywhere;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
+    dialog {
+      margin: auto;
+      padding: 24px;
+      width: min(560px, 94vw);
+      color: inherit;
+      box-shadow: 0 20px 70px #11251b33;
+    }
+    dialog::backdrop {
+      background: #13251e66;
+    }
+    label {
+      display: block;
+      margin: 14px 0 6px;
+      font-size: 14px;
+      font-weight: 550;
+    }
+    .hint {
+      padding: 24px;
+    }
+    #notice {
+      background: #e5f4ed;
+      padding: 14px;
+      border-radius: 10px;
+      margin-bottom: 16px;
+      overflow-wrap: anywhere;
+    }
+    #choices {
+      max-height: 34vh;
+      overflow: auto;
+    }
+    #choices label {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      margin: 8px 0;
+    }
+    #error {
+      color: #b03128;
+    }
+    #status {
+      font-size: 13px;
+      color: #52645f;
+    }
+    footer {
+      margin-top: 22px;
+    }
+    @media (max-width: 600px) {
+      main {
+        padding-top: 26px;
+      }
+      .badge {
+        display: none;
+      }
+      .file {
+        gap: 7px;
+      }
+      .file .grow {
+        min-width: 100%;
+      }
+      summary {
+        padding: 14px;
+      }
+      .brand {
+        font-size: 20px;
+      }
+      button {
+        padding: 8px 10px;
+      }
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #f7f8f6;
+      color: #172c27;
+    }
+    header {
+      background: #f7f8f6;
+      border: 0;
+    }
+    main,
+    nav {
+      max-width: 1180px;
+    }
+    nav {
+      height: 94px;
+    }
+    main {
+      padding-top: 2px;
+    }
+    .primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-height: 44px;
+      background: #125941;
+      box-shadow: 0 2px 3px #19302718;
+      padding-inline: 18px;
+      border-radius: 12px;
+    }
+    button:active {
+      transform: translateY(1px);
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: progress;
+    }
+    button:focus-visible,
+    summary:focus-visible,
+    a:focus-visible,
+    select:focus-visible {
+      outline: 3px solid #369575;
+      outline-offset: 3px;
+    }
+    .hero {
+      position: relative;
+      overflow: hidden;
+      padding: 38px 36px;
+      background: #113d33;
+      color: white;
+      border-radius: 23px;
+    }
+    .art {
+      position: absolute;
+      height: 100%;
+      width: 61%;
+      right: 0;
+      top: 0;
+      pointer-events: none;
+    }
+    .hero > div {
+      position: relative;
+    }
+    h1 {
+      font-size: clamp(29px, 4vw, 44px);
+      font-weight: 620;
+      letter-spacing: -0.045em;
+      line-height: 1.16;
+    }
+    #status {
+      color: #d1e4da;
+      margin-top: 12px;
+      font-size: 15px;
+      font-variant-numeric: tabular-nums;
+    }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 26px 0 18px;
+    }
+    .search {
+      position: relative;
+      flex: 1;
+    }
+    .search svg {
+      position: absolute;
+      left: 15px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: #688077;
+    }
+    #search {
+      padding: 12px 10px 12px 43px;
+      margin: 0;
+      font-size: 15px;
+    }
+    .toolbar select {
+      width: auto;
+      padding: 12px;
+      font-size: 14px;
+      color: #42574e;
+    }
+    .toolbar > * {
+      min-width: 0;
+    }
+    details {
+      border-radius: 17px;
+      border-color: #e0e6e1;
+      box-shadow: 0 2px 3px #19282104;
+    }
+    details:not([open]):hover {
+      border-color: #9bb8a9;
+      box-shadow: 0 3px 14px #18352d08;
+    }
+    summary {
+      gap: 17px;
+      padding: 20px 24px;
+    }
+    summary:after {
+      content: "";
+      border: solid #557567;
+      border-width: 0 2px 2px 0;
+      transform: rotate(45deg);
+      width: 7px;
+      height: 7px;
+      flex-shrink: 0;
+      margin: 0 4px 3px 10px;
+    }
+    details[open] summary:after {
+      content: "";
+      transform: rotate(225deg);
+      margin-top: 7px;
+    }
+    strong {
+      font-weight: 620;
+      letter-spacing: -0.025em;
+    }
+    summary .muted {
+      margin-top: 3px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    summary span.muted {
+      color: #43574e;
+      font-variant-numeric: tabular-nums;
+      font-weight: 550;
+      flex-shrink: 0;
+    }
+    .badge {
+      width: 53px;
+      min-width: 53px;
+      height: 53px;
+      display: grid;
+      place-items: center;
+      position: relative;
+      border-radius: 14px;
+      overflow: hidden;
+      background: var(--base);
+      color: var(--ink);
+      font-size: 11px;
+      letter-spacing: 0.02em;
+    }
+    .badge:before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: repeating-radial-gradient(
+        ellipse at 98% 103%,
+        transparent 0 5px,
+        currentColor 5px 6px
+      );
+      opacity: 0.14;
+    }
+    .file {
+      padding: 13px 24px;
+      gap: 14px;
+      font-size: 14px;
+    }
+    .file button {
+      font-size: 13px;
+      padding: 7px 12px;
+    }
+    .file:first-of-type {
+      background: #f7faf8;
+    }
+    .file a {
+      font-weight: 550;
+    }
+    .hint {
+      text-align: center;
+      padding: 44px 24px;
+      border: 1px dashed #c3d1c9;
+      background: transparent;
+    }
+    .hint p {
+      max-width: 430px;
+      margin: 8px auto 22px;
+      color: #526459;
+    }
+    .hint h2 {
+      margin-top: 12px;
+    }
+    .hint svg {
+      color: #2e785e;
+    }
+    dialog {
+      border: 0;
+      border-radius: 21px;
+      padding: 28px;
+    }
+    #key {
+      font-family: monospace;
+    }
+    #selection {
+      margin-top: 18px;
+      background: #f6f9f7;
+      padding: 12px 16px;
+      border-radius: 11px;
+    }
+    #selection > label {
+      margin-top: 0;
+    }
+    #choices label {
+      font-weight: 400;
+      padding-block: 4px;
+    }
+    #choices input {
+      flex-shrink: 0;
+    }
+    #submit {
+      width: 100%;
+    }
+    #source {
+      background-color: #f5f8f6;
+    }
+    #notice {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    #notice[data-state="error"] {
+      background: #ffede7;
+      color: #902f19;
+    }
+    #notice button {
+      margin-left: auto;
+      background: transparent;
+      padding: 4px 8px;
+      border: 0;
+    }
+    footer {
+      display: flex;
+      justify-content: space-between;
+      gap: 18px;
+    }
+    footer a {
+      white-space: nowrap;
+    }
+    pre {
+      overflow: auto;
+    }
+    @media (max-width: 600px) {
+      nav {
+        height: 76px;
+      }
+      .hero {
+        padding: 28px 20px;
+      }
+      .art {
+        width: 46%;
+        opacity: 0.66;
+        mask-image: linear-gradient(90deg, transparent, #000);
+      }
+      .toolbar {
+        margin-top: 18px;
+      }
+      .toolbar select {
+        width: 102px;
+        padding: 12px 6px;
+      }
+      summary {
+        padding: 14px;
+        gap: 10px;
+      }
+      summary:after {
+        margin-left: 3px;
+      }
+      summary .muted {
+        font-size: 12px;
+      }
+      .badge {
+        height: 39px;
+        width: 39px;
+        min-width: 39px;
+        font-size: 10px;
+        border-radius: 10px;
+      }
+      strong {
+        font-size: 16px;
+      }
+      .file {
+        padding: 14px;
+      }
+      .file small {
+        margin-right: auto;
+      }
+      dialog {
+        padding: 19px;
+      }
+      .primary {
+        padding-inline: 13px;
+      }
+      input:not([type="checkbox"]),
+      textarea,
+      #search {
+        font-size: 16px;
+      }
+    }
+  </style>
+  <header>
+    <nav>
+      <div class="brand">
+        <svg viewBox="0 0 40 40" aria-hidden="true">
+          <rect width="40" height="40" rx="13" fill="#146752" />
+          <path d="M9 15 20 9l11 6v11L20 32 9 26Z" fill="#c6f47c" />
+          <path
+            d="M16 17v3m8-3v3m-8 4q4 4 8 0"
+            fill="none"
+            stroke="#154d3d"
+            stroke-width="2.2"
+            stroke-linecap="round"
+          /></svg
+        >LocalFace
+      </div>
+      <button class="primary" id="add">＋ Add model</button>
+    </nav>
+  </header>
+  <main>
+    <section class="hero">
+      <svg
+        class="art"
+        viewBox="0 0 630 164"
+        preserveAspectRatio="xMaxYMid slice"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id="wash">
+            <stop stop-color="#113d33" />
+            <stop offset=".64" stop-color="#235c49" />
+            <stop offset="1" stop-color="#28654d" />
+          </linearGradient>
+          <linearGradient id="thread">
+            <stop stop-color="#113d33" />
+            <stop offset=".38" stop-color="#5ca381" />
+            <stop offset=".85" stop-color="#d8fb91" />
+            <stop offset="1" stop-color="#93d795" />
+          </linearGradient>
+        </defs>
+        <path fill="url(#wash)" d="M0 0H630V164H0z" />
+        <g id="waves" fill="none" stroke="url(#thread)" stroke-width="1.1"></g>
+      </svg>
+      <div>
+        <h1>Model library</h1>
+        <div id="status">Reading shared folders…</div>
+      </div>
+    </section>
+    <div class="toolbar">
+      <div class="search">
+        <svg
+          width="20"
+          height="20"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          aria-hidden="true"
+        >
+          <circle cx="8" cy="8" r="6" />
+          <path d="M13 13l5 5" />
+        </svg>
+        <input
+          type="search"
+          id="search"
+          placeholder="Search library"
+          aria-label="Search models and files"
+        />
+      </div>
+      <select id="sort" aria-label="Sort library">
+        <option>Name A–Z</option>
+        <option>Largest first</option>
+        <option>Newest files</option>
+      </select>
+    </div>
+    <div id="notice" role="status" hidden></div>
+    <div id="library"></div>
+    <footer class="muted">
+      Copy a model folder into your models share to add it here.
+      <a href="/api/models">View JSON</a>
+    </footer>
+  </main>
+  <dialog id="modal">
+    <form id="form">
+      <div class="row">
+        <h2 class="grow" id="heading">Add model</h2>
+        <button type="button" id="close" aria-label="Close">✕</button>
+      </div>
+      <div id="auth">
+        <label for="key">Admin key</label
+        ><input
+          id="key"
+          type="password"
+          placeholder="Printed by the installer"
+          autocomplete="off"
+        />
+      </div>
+      <div id="imports">
+        <label for="source">Source</label
+        ><select id="source">
+          <option>Hugging Face</option>
+          <option>Direct HTTPS link</option>
+          <option>Shared folder (SMB)</option>
+        </select>
+        <div id="hf">
+          <label for="repo">Public repository</label>
+          <div class="row">
+            <input id="repo" placeholder="owner/model" /><button
+              type="button"
+              id="preview"
+            >
+              Preview
+            </button>
+          </div>
+          <div id="selection" hidden>
+            <label
+              ><input id="all" type="checkbox" /> Select all downloadable
+              files</label
+            >
+            <div id="choices"></div>
+            <small id="total"></small>
+          </div>
+        </div>
+        <div id="direct" hidden>
+          <label for="url">File URL</label
+          ><input id="url" placeholder="https://…" /><label for="filename"
+            >Filename</label
+          ><input id="filename" placeholder="weights.gguf" /><label for="sha"
+            >SHA-256 (optional)</label
+          ><input id="sha" />
+        </div>
+      </div>
+      <div id="smb" hidden>
+        <p>
+          Open your models share and copy in one folder per model. Keep weights,
+          tokenizer and config together.
+        </p>
+        <pre id="mount"></pre>
+        <p>
+          For large transfers, start the folder name with a dot. Remove the dot
+          after copying to make it visible.
+        </p>
+      </div>
+      <div id="fields">
+        <div id="new">
+          <label for="folder">New folder name</label
+          ><input id="folder" placeholder="My model" />
+        </div>
+        <div id="edit" hidden>
+          <label for="title">Display name</label><input id="title" /><label
+            for="desc"
+            >Description</label
+          ><textarea rows="3" id="desc"></textarea>
+        </div>
+        <p id="error" role="alert"></p>
+        <button class="primary" id="submit">Download to NAS</button>
+      </div>
+    </form>
+  </dialog>
+  <script>
+    const $ = (id) => document.getElementById(id),
+      val = (id) => $(id).value.trim();
+    const el = (tag, text, cls) => {
+      let n = document.createElement(tag);
+      n.textContent = text;
+      if (cls) n.className = cls;
+      return n;
+    };
+    function bytes(n) {
+      let i = 0;
+      while (n >= 1024 && i < 4) {
+        i++;
+        n /= 1024;
+      }
+      return n.toFixed(i ? 1 : 0) + " " + ["B", "KiB", "MiB", "GiB", "TiB"][i];
+    }
+    for (let i = 0; i < 42; i++) {
+      const path = document.createElementNS(
+        "http://www.w3.org/2000/svg",
+        "path",
+      );
+      path.setAttribute(
+        "d",
+        `M0 ${116 + 2 * i} C170 ${130 - 3 * i} 198 ${-84 + 5 * i} 334 ${68 + 3 * i} S500 ${-140 + 6 * i} 695 ${15 + 5 * i}`,
+      );
+      $("waves").append(path);
+    }
+    let epoch = 0;
+    let dismissed = "",
+      models = [],
+      previous = "",
+      editing = null,
+      preview = null;
+    async function api(url, data) {
+      const r = await fetch(
+        "/api/" + url,
+        data
+          ? {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "X-Admin-Key": val("key"),
+              },
+              body: JSON.stringify(data),
+            }
+          : {},
+      );
+      const result = await r.json();
+      if (!r.ok) throw Error(result.error || "Request failed");
+      return result;
+    }
+    function render() {
+      const box = $("library"),
+        open = new Set(
+          [...box.querySelectorAll("details[open]")].map((d) => d.dataset.id),
+        );
+      box.replaceChildren();
+      const q = val("search").toLowerCase();
+      const sorted = [...models],
+        latest = (m) => m.files.reduce((n, f) => Math.max(n, f.modified), 0);
+      const sort = $("sort").selectedIndex;
+      sorted.sort((a, b) =>
+        sort === 2
+          ? latest(b) - latest(a)
+          : sort === 1
+            ? b.size - a.size
+            : (a.title || a.id).localeCompare(b.title || b.id),
+      );
+      for (const m of sorted) {
+        if (
+          ![m.title, m.id, m.description, m.repo, ...m.files.map((f) => f.name)]
+            .join(" ")
+            .toLowerCase()
+            .includes(q)
+        )
+          continue;
+        const d = el("details", ""),
+          s = el("summary", ""),
+          label = el("div", "", "grow"),
+          n = m.files.length;
+        d.dataset.id = m.id;
+        d.open = open.has(m.id);
+        const ext = m.files.map((f) => f.name.split(".").pop().toLowerCase());
+        const kind = ext.includes("gguf")
+          ? "GGUF"
+          : ext.includes("safetensors")
+            ? "SAFE"
+            : ext.includes("onnx")
+              ? "ONNX"
+              : "FILES";
+        label.append(
+          el("strong", m.title || m.id),
+          el(
+            "div",
+            [
+              m.repo || "Local",
+              n + " file" + (n === 1 ? "" : "s"),
+              m.description,
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            "muted",
+          ),
+        );
+        const badge = el("span", kind, "badge");
+        const palette = {
+          GGUF: ["#ddf5d6", "#1b583e"],
+          SAFE: ["#eee6ff", "#58398f"],
+          ONNX: ["#ffebc7", "#764017"],
+          FILES: ["#dfecfc", "#25527b"],
+        };
+        badge.style.setProperty("--base", palette[kind][0]);
+        badge.style.setProperty("--ink", palette[kind][1]);
+        if (kind === "SAFE") badge.setAttribute("title", "SafeTensors");
+        s.append(badge, label, el("span", bytes(m.size), "muted"));
+        d.append(s);
+        const info = el("div", "", "file"),
+          edit = el("button", "Edit details");
+        edit.onclick = () => show(m);
+        info.append(
+          el(
+            "span",
+            (m.description ? m.description + " · " : "") +
+              m.id +
+              (m.revision ? " · " + m.revision.slice(0, 10) : ""),
+            "grow muted",
+          ),
+          edit,
+        );
+        d.append(info);
+        for (const f of m.files) {
+          const row = el("div", "", "file"),
+            a = el("a", f.name, "grow"),
+            copy = el("button", "Copy link");
+          a.href = f.url;
+          a.download = f.name.split("/").pop();
+          copy.onclick = async () => {
+            try {
+              await navigator.clipboard.writeText(a.href);
+              copy.textContent = "Copied";
+            } catch {
+              prompt("Copy download link", a.href);
+            }
+          };
+          row.append(a, el("small", bytes(f.size)), copy);
+          d.append(row);
+        }
+        box.append(d);
+      }
+      if (!box.children.length) {
+        const hint = el("div", "", "hint"),
+          action = el("button", q ? "Clear search" : "Add your first model");
+        const mark = document.createElementNS(
+          "http://www.w3.org/2000/svg",
+          "svg",
+        );
+        mark.setAttribute("width", "64");
+        mark.setAttribute("height", "52");
+        mark.innerHTML =
+          '<path fill="#d0edbd" d="M4 20h56l-7 29H11z"/><path stroke="currentColor" stroke-linejoin="round" fill="none" stroke-width="2.4" d="M7 31V11q0-5 5-5h12l6 7h21q6 0 6 5v8M4 22h56l-7 24H11zM26 33h12"/>';
+        action.onclick = () => {
+          if (q) {
+            $("search").value = "";
+            render();
+            $("search").focus();
+          } else show(null);
+        };
+        hint.append(
+          mark,
+          el("h2", q ? "No matching models" : "Give your models a home"),
+          el(
+            "p",
+            q
+              ? "Try another model name or filename."
+              : "Choose files from Hugging Face, paste a download link, or bring a folder over from your computer.",
+          ),
+          action,
+        );
+        box.append(hint);
+      }
+      $("status").textContent =
+        models.length +
+        " model" +
+        (models.length === 1 ? "" : "s") +
+        " · " +
+        bytes(models.reduce((a, m) => a + m.size, 0)) +
+        " stored";
+    }
+    async function refresh() {
+      try {
+        const data = await api("models"),
+          signature = JSON.stringify(data);
+        if (previous !== signature) {
+          models = data;
+          previous = signature;
+          render();
+        }
+      } catch {
+        $("status").textContent = "Library unavailable. Retrying…";
+        previous = "";
+      }
+    }
+    function source() {
+      let i = $("source").selectedIndex;
+      $("hf").hidden = i !== 0;
+      $("direct").hidden = i !== 1;
+      $("smb").hidden = i !== 2;
+      $("auth").hidden = $("fields").hidden = i === 2;
+      $("mount").textContent =
+        "Mac    smb://" +
+        location.hostname +
+        "/models\nWindows    \\\\" +
+        location.hostname +
+        "\\models";
+    }
+    function show(m) {
+      epoch++;
+      editing = m;
+      preview = null;
+      $("selection").hidden = true;
+      for (const x of ["folder", "repo", "url", "filename", "sha"])
+        $(x).value = "";
+      $("error").textContent = "";
+      $("source").selectedIndex = 0;
+      source();
+      $("imports").hidden = $("new").hidden = !!m;
+      $("edit").hidden = !m;
+      $("heading").textContent = m ? "Edit details" : "Add model";
+      $("submit").textContent = m ? "Save changes" : "Download to NAS";
+      $("title").value = m?.title || "";
+      $("desc").value = m?.description || "";
+      $("modal").showModal();
+    }
+    const checked = () =>
+      [...$("choices").querySelectorAll("input:checked")].map(
+        (c) => preview.files[c.value],
+      );
+    function count() {
+      let a = checked();
+      $("total").textContent =
+        a.length + " selected · " + bytes(a.reduce((s, f) => s + f.size, 0));
+    }
+    $("preview").onclick = async () => {
+      $("error").textContent = "";
+      $("preview").disabled = true;
+      $("preview").textContent = "Loading…";
+      try {
+        const repo = val("repo"),
+          stamp = epoch,
+          response = await api("preview", { repo });
+        if (stamp !== epoch || repo !== val("repo")) return;
+        preview = response;
+        $("choices").replaceChildren();
+        $("selection").hidden = false;
+        $("all").checked = false;
+        if (!val("folder")) $("folder").value = repo.split("/").pop();
+        preview.files.forEach((f, i) => {
+          const l = el("label", ""),
+            c = document.createElement("input");
+          c.type = "checkbox";
+          c.value = i;
+          c.onchange = count;
+          l.append(c, el("span", f.name, "grow"), el("small", bytes(f.size)));
+          $("choices").append(l);
+        });
+        count();
+      } catch (e) {
+        $("error").textContent = e.message;
+      } finally {
+        $("preview").disabled = false;
+        $("preview").textContent = "Preview";
+      }
+    };
+    $("all").onchange = () => {
+      for (const c of $("choices").querySelectorAll("input"))
+        c.checked = $("all").checked;
+      count();
+    };
+    $("form").onsubmit = async (e) => {
+      e.preventDefault();
+      $("error").textContent = "";
+      try {
+        dismissed = "";
+        $("submit").disabled = true;
+        if (editing)
+          await api("edit", {
+            id: editing.id,
+            title: val("title"),
+            description: val("desc"),
+          });
+        else {
+          let data = { id: val("folder") };
+          if (!data.id) throw Error("Choose a new folder name");
+          if ($("source").selectedIndex === 0) {
+            if (!preview || preview.repo !== val("repo") || !checked().length)
+              throw Error("Preview and select one or more files");
+            Object.assign(data, {
+              repo: preview.repo,
+              revision: preview.revision,
+              files: checked().map((f) => f.name),
+            });
+          } else {
+            if (!val("url") || !val("filename"))
+              throw Error("Enter a URL and filename");
+            Object.assign(data, {
+              url: val("url"),
+              filename: val("filename"),
+              sha256: val("sha"),
+            });
+          }
+          await api("import", data);
+        }
+        $("modal").close();
+        lastState = "";
+        refresh();
+        poll();
+      } catch (e) {
+        $("error").textContent = e.message;
+      } finally {
+        $("submit").disabled = false;
+      }
+    };
+    let lastState;
+    async function poll() {
+      try {
+        const t = await api("status"),
+          n = $("notice");
+        n.hidden = t.state === "idle" || dismissed === JSON.stringify(t);
+        n.dataset.state = t.state;
+        n.textContent =
+          t.state === "error"
+            ? "Import failed · " + t.message
+            : t.state === "complete"
+              ? "Added " + t.file
+              : t.state === "downloading"
+                ? "Downloading " +
+                  t.index +
+                  "/" +
+                  t.count +
+                  " · " +
+                  t.file +
+                  " · " +
+                  bytes(t.done) +
+                  " / " +
+                  bytes(t.total)
+                : "Preparing download…";
+        if (["complete", "error"].includes(t.state)) {
+          const close = el("button", "✕");
+          close.setAttribute("aria-label", "Dismiss");
+          close.onclick = () => {
+            dismissed = JSON.stringify(t);
+            n.hidden = true;
+          };
+          n.append(close);
+          if (t.state === "complete" && lastState !== "complete") refresh();
+        } else dismissed = "";
+        lastState = t.state;
+      } catch {
+        const n = $("notice");
+        n.hidden = false;
+        n.textContent = "Connection interrupted. Retrying…";
+        n.dataset.state = "error";
+      }
+    }
+    $("repo").oninput = () => {
+      epoch++;
+      if (preview && val("folder") === preview.repo.split("/").pop())
+        $("folder").value = "";
+      preview = null;
+      $("selection").hidden = true;
+    };
+    $("sort").onchange = render;
+    $("search").oninput = render;
+    $("source").onchange = source;
+    $("add").onclick = () => show(null);
+    $("close").onclick = () => $("modal").close();
+    refresh();
+    poll();
+    setInterval(() => {
+      if (!document.hidden) refresh();
+    }, 15000);
+    setInterval(() => {
+      if (!document.hidden) poll();
+    }, 3000);
+  </script>
+</html>
