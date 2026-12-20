@@ -1073,10 +1073,7 @@ class Handler(BaseHTTPRequestHandler):
             search = params.get("search", [""])[0].casefold()
             author = params.get("author", [""])[0]
             filters = {
-                v.strip().casefold()
-                for value in params.get("filter", [])
-                for v in value.split(",")
-                if v.strip()
+                v.strip().casefold() for v in params.get("filter", []) if v.strip()
             }
             pipeline = params.get("pipeline_tag", [""])[0].casefold()
             results = []

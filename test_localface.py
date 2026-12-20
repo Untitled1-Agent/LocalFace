@@ -10,6 +10,7 @@ import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlencode
 
 os.environ["ADMIN_KEY"] = secrets.token_urlsafe(16)
 import server
@@ -371,6 +372,18 @@ class Library(unittest.TestCase):
         self.assertEqual(
             json.loads(self.get(api + "?pipeline_tag=text-generation")[1]), []
         )
+
+    def test_literal_license_tag(self):
+        meta = server.hub_info(
+            {"cardData": {"license": ["mit", "apache-2.0"]}}, "example/model"
+        )
+        server.save_meta(self.model, meta)
+        endpoint = "/hf/api/models"
+        models = json.loads(self.get(endpoint)[1])
+        tag = next(v for v in models[0]["tags"] if v.startswith("license:"))
+        self.assertEqual(tag, "license:mit, apache-2.0")
+        query = urlencode({"filter": [tag, "localface"]}, doseq=True)
+        self.assertEqual(json.loads(self.get(endpoint + "?" + query)[1]), models)
 
     def test_sdk(self):
         try:
