@@ -40,5 +40,11 @@
     "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-de_DE-thorsten-high.tar.bz2",
     "sha": "dd4ed1b0d42c30a1a4862fc2b243e8044d52b8889c9ff3d1e99e92028888bc4a",
     "size": 115591546
+  },
+  "Runtime-ComfyUI-1.4.0": {
+    "name": "Comfy Desktop 1.4.0 - arm64.dmg",
+    "url": "https://dl.todesktop.com/241130tqe9q3y/versions/1.4.0/mac/dmg/arm64",
+    "sha": "2f278116dce04a3e4b6657f299b15308417611dd088bad391c9276065dd64c93",
+    "size": 207791072
   }
 }

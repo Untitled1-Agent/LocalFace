@@ -265,6 +265,43 @@ class Library(unittest.TestCase):
         self.assertEqual(meta["license"], "Custom Research License")
         self.assertEqual(meta["openness"], "unknown")
 
+    def test_generation_models(self):
+        for task, kind in server.MEDIA_TASKS.items():
+            meta = server.hub_info(
+                {"pipeline_tag": task, "library_name": "diffusers"}, "example/demo"
+            )
+            self.assertEqual(meta["inputs"], [task.split("-")[0]])
+            self.assertEqual(meta["outputs"], [kind])
+            self.assertEqual(server.generation_kind(meta["tags"]), kind)
+            self.assertIn("diffusers", meta["tags"])
+        self.assertIsNone(
+            server.generation_kind(["image-text-to-text", "text-to-image"])
+        )
+        self.assertEqual(server.generation_kind(["text-to-image", "LoRA"]), "adapter")
+        runtime_id = "Runtime-ComfyUI-1.4.0"
+        package = server.PACKAGES[runtime_id]
+        folder = server.ROOT / runtime_id
+        folder.mkdir()
+        with (folder / package["name"]).open("wb") as file:
+            file.truncate(package["size"])
+        runtime = server.catalog("ComfyUI")[0]
+        self.assertIn("video generation", runtime["tags"])
+        self.assertEqual(runtime["outputs"], ["image", "video"])
+        server.save_meta(
+            self.model, dict(kind="video", tags=["image-to-video", "custom"])
+        )
+        model = server.catalog("custom generation")[0]
+        self.assertEqual(model["inputs"], ["image"])
+        self.assertEqual(model["outputs"], ["video"])
+        self.assertEqual(model["runtimes"], [runtime_id])
+        self.assertEqual(server.hub_card(model)["pipeline_tag"], "image-to-video")
+        self.assertIn("requires internet", server.recipe(model, runtime, None))
+        self.assertNotIn("tar -xf", server.recipe(runtime, None, None))
+        server.save_meta(self.model, dict(kind="adapter", tags=["LoRA"], inputs=[]))
+        adapter = server.catalog("LoRA")[0]
+        self.assertEqual(adapter["runtimes"], [])
+        self.assertIn("base model", server.recipe(adapter, None, None))
+
     def test_import_metadata(self):
         source = {
             "revision": "demo",

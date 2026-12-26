@@ -52,7 +52,17 @@ def safe(name):
 
 
 PACKAGES = json.loads(Path(__file__).with_name("packages.json").read_text())
-KINDS = ("language", "stt", "tts", "draft", "runtime", "other")
+KINDS = (
+    "language",
+    "image",
+    "video",
+    "adapter",
+    "stt",
+    "tts",
+    "draft",
+    "runtime",
+    "other",
+)
 
 
 MODALITIES = (
@@ -176,6 +186,10 @@ def offline_info(item):
     }
     if kind == "language":
         details.update(inputs=["text"], outputs=["text"])
+    elif kind in ("image", "video"):
+        details.update(inputs=["text"], outputs=[kind], tags=[kind + " generation"])
+    elif kind == "adapter":
+        details.update(tags=["adapter"])
     elif kind == "tts":
         details.update(inputs=["text"], outputs=["audio"], tags=["TTS"])
     elif kind == "stt":
@@ -187,6 +201,19 @@ def offline_info(item):
         f["name"] == package["name"] and f["size"] == package["size"]
         for f in item["files"]
     ):
+        if name.startswith("Runtime-ComfyUI-") and kind == "runtime":
+            details.update(
+                producer="Comfy-Org",
+                inputs=["text", "image", "video"],
+                outputs=["image", "video"],
+                tags=[
+                    "ComfyUI",
+                    "image generation",
+                    "video generation",
+                    "Apple silicon",
+                    "online setup",
+                ],
+            )
         if name == "STT-Whisper-Turbo":
             details.update(public_card("openai/whisper-large-v3-turbo"))
         elif name.startswith("TTS-Piper-"):
@@ -207,6 +234,10 @@ PIPELINE_IO = {
     "image-text-to-text": (["image", "text"], ["text"]),
     "image-to-text": (["image"], ["text"]),
     "text-to-image": (["text"], ["image"]),
+    "image-to-image": (["image"], ["image"]),
+    "text-to-video": (["text"], ["video"]),
+    "image-to-video": (["image"], ["video"]),
+    "video-to-video": (["video"], ["video"]),
     "text-to-speech": (["text"], ["audio"]),
     "text-to-audio": (["text"], ["audio"]),
     "automatic-speech-recognition": (["audio"], ["text"]),
@@ -226,12 +257,36 @@ PIPELINES = set(PIPELINE_IO) | {
     "object-detection",
     "fill-mask",
     "text2text-generation",
-    "text-to-video",
-    "image-to-video",
-    "image-to-image",
     "audio-to-audio",
     "visual-question-answering",
 }
+
+
+ADAPTER_TAGS = {
+    "lora",
+    "lycoris",
+    "adapter",
+    "peft",
+    "textual-inversion",
+    "controlnet",
+    "locon",
+    "dora",
+}
+MEDIA_TASKS = {
+    k: v[1][0] for k, v in PIPELINE_IO.items() if v[1] in (["image"], ["video"])
+}
+
+
+def generation_kind(tags):
+    if not isinstance(tags, list):
+        return None
+    names = [tag.casefold() for tag in tags if isinstance(tag, str)]
+    if ADAPTER_TAGS.intersection(names):
+        return "adapter"
+    if names and names[0] in PIPELINES:
+        return MEDIA_TASKS.get(names[0])
+    supported = {MEDIA_TASKS[name] for name in names if name in MEDIA_TASKS}
+    return next(iter(supported)) if len(supported) == 1 else None
 
 
 def hub_info(data, repo):
@@ -247,6 +302,8 @@ def hub_info(data, repo):
     tags = data.get("tags", [])
     if not isinstance(tags, list):
         tags = []
+    if data.get("library_name") in ("diffusers", "peft"):
+        tags = [data["library_name"], *tags]
     if isinstance(task, str):
         tags = [task] + tags
     valid = []
@@ -334,6 +391,8 @@ def search_text(item):
         *item["runtimes"],
         item["draft"],
     ]
+    if item["kind"] in ("image", "video"):
+        values.append("generation")
     if item["kind"] == "stt":
         values.append("speech to text")
     if item["kind"] == "tts":
@@ -349,6 +408,13 @@ def search_text(item):
 def classify(name):
     if name.startswith("Runtime-"):
         return "runtime"
+    for prefix, kind in (
+        ("Image-", "image"),
+        ("Video-", "video"),
+        ("Adapter-", "adapter"),
+    ):
+        if name.startswith(prefix):
+            return kind
     if name.startswith("STT-"):
         return "stt"
     if name.startswith("TTS-"):
@@ -377,6 +443,9 @@ def resolved(groups):
                 family = "llama.cpp"
         if item["runtimes"] is None:
             item["runtimes"] = []
+            comfy = [k for k in runtimes if k.startswith("Runtime-ComfyUI-")]
+            if kind in ("image", "video") and len(comfy) == 1:
+                item["runtimes"] = comfy
             if family:
                 prefix = "Runtime-" + family + "-"
                 preferred = next(k for k in PACKAGES if k.startswith(prefix))
@@ -556,7 +625,9 @@ def catalog(query, filters=None):
             opts = {}
         item = dict(
             id=folder.name,
-            kind=opts.get("kind", classify(folder.name)),
+            kind=opts.get(
+                "kind", generation_kind(meta.get("tags")) or classify(folder.name)
+            ),
             runtimes=opts.get("runtimes"),
             draft=opts.get("draft"),
             files=files,
@@ -567,6 +638,17 @@ def catalog(query, filters=None):
             },
         )
         item.update(offline_info(item))
+        if item["kind"] in ("image", "video") and isinstance(meta.get("tags"), list):
+            task = next(
+                (
+                    t.lower()
+                    for t in meta["tags"]
+                    if isinstance(t, str) and MEDIA_TASKS.get(t.lower()) == item["kind"]
+                ),
+                None,
+            )
+            if task:
+                item["inputs"], item["outputs"] = PIPELINE_IO[task]
         item["savedFields"] = []
         for k in FIELDS:
             if k in meta:
@@ -811,12 +893,17 @@ def download(data):
                     if f.get("sha256") and sha.hexdigest() != f["sha256"].lower():
                         raise ValueError("Checksum mismatch")
             space.refresh()
+            options = settings(data)
+            if repo and "kind" not in options:
+                media = generation_kind(info.get("metadata", {}).get("tags"))
+                if media:
+                    options["kind"] = media
             save_meta(
                 stage,
                 dict(
                     repo=repo,
                     revision=info["revision"] if repo else "",
-                    **settings(data),
+                    **options,
                     **{
                         **(info.get("metadata", {}) if repo else {}),
                         **model_info(data),
@@ -918,7 +1005,12 @@ def recipe(model, runtime, draft):
         "Run these steps manually from this folder. Inspect packages before opening them. Keep macOS security checks enabled.",
         "",
     ]
+    comfy_notice = "Comfy Desktop is an installer. First launch requires internet to set up ComfyUI and dependencies. Test the complete workflow before going offline."
+    if model["kind"] == "adapter":
+        lines.append("This is an add-on. Supply a matching base model and workflow.")
     if model["kind"] == "runtime":
+        if model["id"].startswith("Runtime-ComfyUI-"):
+            lines.append(comfy_notice)
         archive = PACKAGES.get(model["id"])
         if archive and any(f["name"] == archive["name"] for f in model["files"]):
             filename = shlex.quote("./" + model["id"] + "/" + archive["name"])
@@ -944,6 +1036,24 @@ def recipe(model, runtime, draft):
         )
     runtime_file = shlex.quote("./" + runtime["id"] + "/" + archive["name"])
     model_dir = shlex.quote("./" + model["id"])
+    if runtime["id"].startswith("Runtime-ComfyUI-"):
+        return "\n".join(
+            lines
+            + [
+                comfy_notice,
+                "Open the disk image and drag Comfy Desktop into Applications.",
+                "open " + runtime_file,
+                "Use the workflow's instructions to install checkpoints, encoders, VAE and adapters in the correct folders. Diffusers repositories may require conversion.",
+                "Model folder: " + model_dir,
+            ]
+        )
+    if model["kind"] in ("image", "video", "adapter"):
+        return "\n".join(
+            lines
+            + [
+                "Choose a compatible generation workflow and verify its required components."
+            ]
+        )
     if runtime["id"].startswith("Runtime-oMLX-"):
         return "\n".join(
             lines

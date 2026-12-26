@@ -5,8 +5,8 @@ const source = html.slice(
   html.indexOf("function modelSource("),
   html.indexOf("// End import planning"),
 );
-const { modelSource, importChoices, suggestedFolder } = new Function(
-  source + "\nreturn {modelSource, importChoices, suggestedFolder}",
+const { modelSource, importChoices, suggestedFolder, mediaKind } = new Function(
+  source + "\nreturn {modelSource, importChoices, suggestedFolder,mediaKind}",
 )();
 const root = "https://huggingface.co/example/Demo";
 const repo = { repo: "example/Demo" };
@@ -77,3 +77,39 @@ assert.equal(
   suggestedFolder("Demo", [{ id: "demo" }, { id: "Demo-2" }]),
   "Demo-3",
 );
+
+const components = files([
+  "model_index.json",
+  "unet/diffusion_pytorch_model.safetensors",
+  "unet/diffusion_pytorch_model.fp16.safetensors",
+  "vae/diffusion_pytorch_model.safetensors",
+  "text_encoder/model.safetensors",
+  "text_encoder/pytorch_model.bin",
+  "scheduler/scheduler_config.json",
+  "tokenizer/vocab.json",
+  "tokenizer/merges.txt",
+  "unet/config.json",
+  "preview.png",
+]);
+const pipelines = importChoices(repo, components);
+assert.equal(pipelines.length, 2);
+for (const plan of pipelines) {
+  assert.equal(plan.files.length, 8);
+  assert.equal(
+    plan.files.filter((f) => f.name.startsWith("unet/diffusion")).length,
+    1,
+  );
+  assert.equal(
+    plan.files.some((f) => f.name.endsWith(".bin")),
+    false,
+  );
+  assert.ok(plan.files.includes(components[7]));
+}
+assert.deepEqual(
+  importChoices({ ...repo, file: components[3].name }, components)[0].files,
+  [components[3]],
+);
+assert.equal(mediaKind(["image-text-to-text", "text-to-image"], []), "");
+assert.equal(mediaKind(["image-to-video", "diffusers"], components), "video");
+assert.equal(mediaKind(["text-to-image", "lora"], []), "adapter");
+assert.equal(mediaKind(["text-to-image"], components), "image");

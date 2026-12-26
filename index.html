@@ -1471,6 +1471,10 @@
           ><select id="preset">
             <option value="">Custom URL</option>
           </select>
+          <p id="presetNote" hidden>
+            Comfy Desktop for Apple silicon. First launch needs internet to
+            install ComfyUI and dependencies.
+          </p>
           <label for="url">File URL</label
           ><input id="url" placeholder="https://…" />
         </div>
@@ -1519,6 +1523,9 @@
             </div>
             <label for="kind">Library type</label
             ><select id="kind"></select>
+            <label id="taskRow" hidden
+              >Generation task<select id="generation"></select
+            ></label>
             <div id="links">
               <small>Linked runtimes</small>
               <div id="targets"></div>
@@ -1733,8 +1740,20 @@
         savedProfile = true;
       }
     } catch {}
-    function memoryLine(files) {
-      const result = estimateMemory(files, profile);
+    function memoryLine(files, kind) {
+      const result = ["image", "video", "adapter"].includes(kind)
+        ? {
+            state: "unknown",
+            label:
+              kind === "adapter"
+                ? "Base model required"
+                : "Workflow-dependent fit",
+            reason:
+              kind === "adapter"
+                ? "An adapter needs a compatible base model. Its size alone cannot predict memory use."
+                : "Resolution, frame count, encoders and offloading affect memory. Check the workflow before running.",
+          }
+        : estimateMemory(files, profile);
       const box = el("div", "", "fit");
       box.dataset.state = result.state;
       const row = el("div", "", "row"),
@@ -1782,7 +1801,19 @@
       else if (mode === 0 && preview) files = checked();
       else if (mode === 0 ? sourcePlan?.url : val("url"))
         files = [{ name: val("filename") }];
-      if (files.length) pane.append(memoryLine(files));
+      if (files.length) {
+        pane.append(memoryLine(files, val("kind")));
+        if (
+          files.some((f) => isComponent(f.name)) &&
+          !files.some((f) => f.name === "model_index.json")
+        )
+          pane.append(
+            el(
+              "small",
+              "Component selection only. Include the matching pipeline and supporting files for a complete workflow.",
+            ),
+          );
+      }
     }
     function readMachine() {
       return {
@@ -2100,6 +2131,9 @@
     }
     const labels = {
       language: "Language",
+      image: "Image generation",
+      video: "Video generation",
+      adapter: "Adapter / LoRA",
       draft: "Draft",
       runtime: "Runtime",
       stt: "Speech to text",
@@ -2574,8 +2608,46 @@
       $("kit").showModal();
     }
     $("done").onclick = () => $("kit").close();
+    function setTask() {
+      const kind = val("kind");
+      const tasks =
+        kind === "image"
+          ? ["text-to-image", "image-to-image"]
+          : kind === "video"
+            ? ["text-to-video", "image-to-video", "video-to-video"]
+            : [];
+      $("taskRow").hidden = !tasks.length;
+      const tags = val("tags")
+        .toLowerCase()
+        .split(",")
+        .map((t) => t.trim());
+      $("generation").replaceChildren(
+        ...tasks.map((task) => new Option(task.replaceAll("-", " "), task)),
+        new Option("Custom", ""),
+      );
+      const task = tags.find((t) => tasks.includes(t));
+      if (task) $("generation").value = task;
+      else if (editing) $("generation").value = "";
+    }
+    function applyTask() {
+      const task = val("generation");
+      if (!task) return;
+      const [input, output] = task.split("-to-");
+      setField("inputs", [input]);
+      setField("outputs", [output]);
+      const extras = val("tags")
+        .split(",")
+        .map((v) => v.trim())
+        .filter(
+          (v) =>
+            v && !/^(?:text|image|video)-to-(?:text|image|video)$/i.test(v),
+        );
+      setField("tags", [task, ...extras].slice(0, 32));
+      for (const field of ["inputs", "outputs", "tags"]) touched.add(field);
+    }
+    $("generation").onchange = applyTask;
     function setLinks() {
-      const enabled = ["language", "tts", "stt", "other"].includes(val("kind"));
+      const enabled = !["runtime", "draft"].includes(val("kind"));
       $("links").hidden = !enabled;
       $("draftLabel").hidden = val("kind") !== "language";
     }
@@ -2612,6 +2684,25 @@
     }
     $("kind").onchange = () => {
       setLinks();
+      setTask();
+      if (["image", "video"].includes(val("kind"))) {
+        if (
+          !editing ||
+          !editing.savedFields?.some((k) =>
+            ["inputs", "outputs", "tags"].includes(k),
+          )
+        ) {
+          if (!val("generation")) $("generation").selectedIndex = 0;
+          applyTask();
+        }
+        loadLinks({ runtimes: comfyLink() });
+      } else if (val("kind") === "adapter") loadLinks(null);
+      else if (
+        [...$("targets").querySelectorAll(":checked")].some((c) =>
+          c.value.startsWith("Runtime-ComfyUI-"),
+        )
+      )
+        loadLinks(null);
       updateMemory();
     };
     $("url").oninput = updateMemory;
@@ -2626,7 +2717,25 @@
     function loadPackage() {
       const id = val("preset"),
         pack = packages[id];
-      if (!pack) return;
+      $("presetNote").hidden = !id.startsWith("Runtime-ComfyUI-");
+      if (!pack) {
+        for (const key of ["folder", "url", "filename", "sha"])
+          $(key).value = "";
+        return;
+      }
+      if (id.startsWith("Runtime-ComfyUI-"))
+        suggest({
+          inputs: ["text", "image", "video"],
+          outputs: ["image", "video"],
+          producer: "Comfy-Org",
+          tags: [
+            "ComfyUI",
+            "image generation",
+            "video generation",
+            "Apple silicon",
+            "online setup",
+          ],
+        });
       $("folder").value = id;
       $("url").value = pack.url;
       $("sha").value = pack.sha;
@@ -2642,6 +2751,7 @@
       });
     }
     $("preset").onchange = () => {
+      prepareCard(null);
       loadPackage();
       updateMemory();
     };
@@ -2756,9 +2866,15 @@
         }
         d.append(info);
         if (!isEngine(m)) {
-          d.append(memoryLine(m.files));
-          detailsFor(m, d);
+          d.append(memoryLine(m.files, m.kind));
         }
+        if (
+          !isEngine(m) ||
+          m.tags.length ||
+          m.inputs.length ||
+          m.outputs.length
+        )
+          detailsFor(m, d);
         linked(m, d);
         for (const f of m.files) {
           const row = el("div", "", "file"),
@@ -2859,6 +2975,8 @@
       $("expert").open = !quick();
       $("expertTitle").hidden = !quick();
       $("fileOptions").hidden = !!editing || i !== 1;
+      $("presetNote").hidden = true;
+      setTask();
       $("submit").disabled = quick() && !ready();
       $("submit").textContent = i === 3 ? "Upload to NAS" : "Download to NAS";
       $("mount").textContent =
@@ -3000,6 +3118,104 @@
       if (!path.length) bad();
       return { repo, file: path.join("/") };
     }
+    function mediaKind(tags, files) {
+      const lower = tags.map((t) => t.toLowerCase());
+      if (
+        lower.some((tag) =>
+          [
+            "lora",
+            "lycoris",
+            "adapter",
+            "peft",
+            "textual-inversion",
+            "controlnet",
+            "locon",
+            "dora",
+          ].includes(tag),
+        ) ||
+        files.some((f) =>
+          /(^|\/)(adapter_config\.json|adapter_model\.(safetensors|bin)|pytorch_lora_weights\.safetensors)$/i.test(
+            f.name,
+          ),
+        )
+      )
+        return "adapter";
+      const task = lower.find(
+        (t) =>
+          /^(text|image|video|image-text|video-text)-to-(text|image|video)$/.test(
+            t,
+          ) || t === "text-generation",
+      );
+      if (task?.endsWith("-to-image")) return "image";
+      if (task?.endsWith("-to-video")) return "video";
+      if (
+        !task &&
+        (lower.includes("diffusers") ||
+          files.some((f) => f.name === "model_index.json"))
+      )
+        return "other";
+      return "";
+    }
+    const isComponent = (name) =>
+      /^(unet|transformer|vae|text_encoder|image_encoder|safety_checker|controlnet|prior|decoder|vocoder|movq)(?:_\d+)?\//.test(
+        name,
+      );
+    function pipelineChoices(plans, extras) {
+      const components = plans.filter((plan) => isComponent(plan.label));
+      const standalone = plans
+        .filter(
+          (plan) => !plan.label.includes("/") && !plan.label.endsWith(".bin"),
+        )
+        .map((plan) => ({
+          ...plan,
+          files: plan.files.filter((file) => !extras.includes(file)),
+        }));
+      if (!components.length) return standalone;
+      const slots = new Map();
+      for (const plan of components) {
+        const name = plan.label.split("/")[0];
+        if (!slots.has(name)) slots.set(name, []);
+        slots.get(name).push(plan);
+      }
+      const variants = new Set(["default"]);
+      const precision = (name) =>
+        name.match(/\.(fp16|fp32|bf16|fp8|int8)\./i)?.[1]?.toLowerCase() ||
+        "default";
+      for (const plan of components) variants.add(precision(plan.label));
+      const choices = [];
+      for (const variant of variants) {
+        const chosen = new Set();
+        for (const options of slots.values()) {
+          let matches = options.filter(
+            (plan) => precision(plan.label) === variant,
+          );
+          if (!matches.length && variant !== "default")
+            matches = options.filter(
+              (plan) => precision(plan.label) === "default",
+            );
+          const safe = matches.filter((plan) =>
+            plan.label.endsWith(".safetensors"),
+          );
+          if (safe.length) matches = safe;
+          if (matches.length !== 1) {
+            chosen.clear();
+            break;
+          }
+          for (const file of matches[0].files) chosen.add(file);
+        }
+        if (!chosen.size) continue;
+        for (const f of extras)
+          if (
+            /\.(json|txt|model|tiktoken|vocab|merges|jinja|yaml|yml)$/i.test(
+              f.name,
+            ) &&
+            !/\.index\./.test(f.name)
+          )
+            chosen.add(f);
+        choices.push({ label: "Diffusers · " + variant, files: [...chosen] });
+      }
+      return [...choices, ...standalone];
+    }
     function importChoices(source, files) {
       const scoped = files.filter((f) =>
         f.name.startsWith(source.prefix || ""),
@@ -3074,6 +3290,24 @@
         }
         plans.push({ label, files: selected });
       }
+      if (
+        !source.file &&
+        scoped.some((f) => f.name === "model_index.json") &&
+        scoped.some((f) => isComponent(f.name))
+      ) {
+        if (
+          [...groups.values()].some(
+            (group) =>
+              isComponent(group.label) &&
+              group.parts.size &&
+              group.parts.size !== group.total,
+          )
+        )
+          throw Error(
+            "Incomplete Diffusers shards. Review files in Expert mode.",
+          );
+        return pipelineChoices(plans, extras);
+      }
       if (source.file && !plans.length)
         return [
           {
@@ -3139,6 +3373,9 @@
       const linked = options().runtimes;
       $("linked").textContent =
         (direct ? "Direct HTTPS" : "Hugging Face") +
+        (["image", "video", "adapter"].includes(val("kind"))
+          ? " · " + labels[val("kind")]
+          : "") +
         " · " +
         names.length +
         (names.length === 1 ? " file" : " files") +
@@ -3146,8 +3383,26 @@
           ? " · " + linked.join(", ").replaceAll("Runtime-", "")
           : "");
     }
+    function comfyLink() {
+      const engines = models.filter(
+        (m) => isEngine(m) && m.id.startsWith("Runtime-ComfyUI-"),
+      );
+      return engines.length === 1 ? [engines[0].id] : [];
+    }
     function inferLinks(names) {
-      if (!autoLinks || val("kind") !== "language") return;
+      if (!autoLinks) return;
+      const component =
+        names.some(isComponent) && !names.includes("model_index.json");
+      if (["image", "video"].includes(val("kind"))) {
+        loadLinks({ runtimes: names.length && !component ? comfyLink() : [] });
+        return;
+      }
+      if (
+        val("kind") !== "language" ||
+        component ||
+        preview?.metadata?.tags?.includes("diffusers")
+      )
+        return;
       const family = names.some(
         (name) => /\.gguf$/i.test(name) && !/mmproj/i.test(name),
       )
@@ -3202,6 +3457,7 @@
         section === "runtimes" ? "runtime" : val("category") || "language";
       loadLinks(null);
       prepareCard(null);
+      setTask();
     }
     async function planLink() {
       clearTimeout(timer);
@@ -3241,14 +3497,28 @@
         preview = response;
         $("planStatus").textContent = "";
         const tags = preview.metadata?.tags || [];
+        const generated = mediaKind(tags, preview.files);
         if (autoLinks && val("kind") !== "runtime") {
-          if (tags.includes("automatic-speech-recognition"))
+          if (generated) $("kind").value = generated;
+          else if (source.repo.endsWith("-DFlash2")) $("kind").value = "draft";
+          else if (
+            tags.some((t) =>
+              [
+                "image-text-to-text",
+                "video-text-to-text",
+                "image-to-text",
+                "text-generation",
+              ].includes(t),
+            )
+          )
+            $("kind").value = "language";
+          else if (tags.includes("automatic-speech-recognition"))
             $("kind").value = "stt";
           else if (tags.includes("text-to-speech")) $("kind").value = "tts";
-          else if (source.repo.endsWith("-DFlash2")) $("kind").value = "draft";
           setLinks();
         }
         suggest(response.metadata || {});
+        setTask();
         if (!val("folder"))
           $("folder").value = suggestedFolder(
             source.repo.split("/")[1],

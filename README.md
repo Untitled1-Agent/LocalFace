@@ -59,9 +59,17 @@ Hugging Face imports save suggestions from the task, tags and model card. For ol
 
 License and openness are independent. Use an SPDX identifier or the exact custom license name. Public availability alone does not establish an open-source release. Check the original terms for your revision before use. The Piper voice presets leave license unknown because a dataset license alone does not establish the terms of a voice model.
 
+## Image and video generation
+
+Paste a public Hugging Face model link as usual. LocalFace uses the model's task and tags to distinguish generators, adapters and vision models that return text. For uploads, direct links or edits, choose **Image generation**, **Video generation** or **Adapter / LoRA** under **Library type**. Use **Generation task** for text or image inputs and video transformations. Adjust inputs, outputs, license and searchable tags in **Capabilities & tags**. SMB folders can use the prefixes `Image-`, `Video-` and `Adapter-`.
+
+For a [Diffusers pipeline](https://huggingface.co/docs/diffusers/using-diffusers/loading), check the proposed bundle under **Expert mode**. LocalFace groups common component folders, keeps model indexes, scheduler and tokenizer files, prefers SafeTensors and separates common precision variants. A file link still selects that file or its shard set. Check custom layouts against the publisher's instructions. An adapter needs its matching base model. Memory fit depends on the complete workflow, resolution, frame count and offloading.
+
+**Runtimes → Add runtime → ComfyUI** stores the Apple silicon [Comfy Desktop 1.4.0 installer](https://github.com/Comfy-Org/Comfy-Desktop/releases/tag/v1.4.0) from the project's [official distribution channel](https://github.com/Comfy-Org/Comfy-Desktop#download). The preset pins the arm64 DMG's size and SHA-256. **First launch requires internet** to [install ComfyUI and dependencies](https://docs.comfy.org/installation/desktop/install). Prepare your workflows, nodes and supporting models before going offline. A unique local ComfyUI runtime can be suggested for generators. Verify the pairing and folder layout yourself. Some Diffusers pipelines need conversion or a different runtime. You can link another runtime manually.
+
 ## Build an offline Mac kit
 
-**Models** holds weights, draft models and speech models. **Runtimes** holds the tools that open them. LocalFace serves the files. Your Mac runs them.
+**Models** holds weights, generators, adapters, draft models and speech models. **Runtimes** holds the tools that open them. LocalFace serves the files. Your Mac runs them.
 
 1. With internet access, open **Runtimes → Add runtime**. Select just the Apple silicon packages you want, or add a custom HTTPS URL. The presets include llama.cpp, Splash, oMLX and sherpa-onnx. No software downloads until you confirm. For SMB, prefix each runtime folder with `Runtime-`.
 2. From **Models**, expand a model and choose **Edit details** to set its type, link one or more runtimes and optionally select a draft. The runtime view links back to the models that use it. Suggestions for recognized folder names are editable. A link records your intended pairing, not a compatibility guarantee.
@@ -158,7 +166,7 @@ Metadata fields on model records are optional on import and edit. Omitted values
 
 Use these fields as case-insensitive query parameters on `GET /api/models`. Repeat a key for alternatives. For example, `/api/models?inputs=image&inputs=video&outputs=text&tags=research` finds research models that accept image or video and produce text.
 
-Model records also expose `kind` (language, draft, stt, tts, runtime or other), `runtimes` (a list of folder IDs) and `draft` (one folder ID or an empty string). These optional fields are accepted on import and edit. URL-encode IDs in links.
+Model records also expose `kind` (language, image, video, adapter, draft, stt, tts, runtime or other), `runtimes` (a list of folder IDs) and `draft` (one folder ID or an empty string). These optional fields are accepted on import and edit. URL-encode IDs in links.
 
 To preflight a transfer, send authenticated `POST /api/space` with `{"bytes":123456}`. Success returns `needed` (including headroom) and `available` in bytes. Storage shortages and unavailable capacity return HTTP 507 here and on uploads. Asynchronous import failures appear under `/api/status`. Server checks apply even if the client skips preflight.
 
