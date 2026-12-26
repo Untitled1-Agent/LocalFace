@@ -208,7 +208,13 @@
       margin: 8px 0;
     }
     #error {
-      color: #b03128;
+      color: #902f19;
+      background: #ffede7;
+      border-radius: 10px;
+      padding: 12px 14px;
+      overflow-wrap: anywhere;
+      scroll-margin-block: 16px;
+      margin-bottom: 0;
     }
     #status {
       font-size: 13px;
@@ -1273,7 +1279,7 @@
           ><button type="button" id="cancelUpload">Cancel upload</button>
         </div>
       </div>
-      <p id="error" role="alert"></p>
+      <p id="error" role="alert" tabindex="-1"></p>
     </form>
   </dialog>
   <script>
@@ -2283,6 +2289,7 @@
       }
     }
     function source() {
+      $("error").textContent = "";
       let i = $("source").selectedIndex;
       $("hf").hidden = i !== 0;
       $("direct").hidden = i !== 1;
@@ -2347,6 +2354,13 @@
       $("total").textContent =
         a.length + " selected · " + bytes(a.reduce((s, f) => s + f.size, 0));
     }
+    function showFormError(message) {
+      const error = $("error");
+      error.textContent = message;
+      if (!$("modal").open || $("login").open) return;
+      error.focus({ preventScroll: true });
+      error.scrollIntoView({ block: "nearest" });
+    }
     $("preview").onclick = async () => {
       $("error").textContent = "";
       $("preview").disabled = true;
@@ -2373,7 +2387,7 @@
         });
         count();
       } catch (e) {
-        $("error").textContent = e.message;
+        showFormError(e.message);
       } finally {
         $("preview").disabled = false;
         $("preview").textContent = "Preview";
@@ -2445,7 +2459,7 @@
         refresh();
         poll();
       } catch (e) {
-        $("error").textContent = e.message;
+        showFormError(e.message);
       } finally {
         $("submit").disabled = false;
       }
