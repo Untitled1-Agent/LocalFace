@@ -481,9 +481,82 @@
     #submit {
       width: 100%;
     }
+
     #source {
-      background-color: #f5f8f6;
+      background: #f0f6f2;
+      color: #14563e;
+      font-weight: 550;
+      font-size: 14px;
+      padding: 8px;
+      width: auto;
+      max-width: 46%;
     }
+    #repo {
+      font-size: 16px;
+      padding: 14px;
+    }
+    #pasteHelp {
+      display: block;
+      margin-top: 7px;
+    }
+    #planStatus {
+      font-size: 14px;
+      color: #625b36;
+      margin-bottom: 8px;
+    }
+    #planStatus:empty {
+      display: none;
+    }
+    #estimate {
+      background: #edf6f1;
+      color: #15563e;
+      border-radius: 14px;
+      padding: 16px;
+      margin-top: 16px;
+      overflow-wrap: anywhere;
+    }
+    #weight {
+      max-width: 48%;
+      text-align: right;
+      font-size: 14px;
+    }
+    #picked {
+      font-size: 14px;
+      margin: 7px 0;
+    }
+    #expert {
+      margin: 18px 0 14px;
+      border-radius: 12px;
+    }
+    #expertTitle {
+      padding: 14px;
+      font-size: 14px;
+      justify-content: space-between;
+      font-weight: 550;
+    }
+    #expert[open]:has(#expertTitle[hidden]) {
+      box-shadow: none;
+      border: 0;
+    }
+    #expertTitle:not([hidden]) + .expertBody {
+      padding: 0 14px 14px;
+    }
+    #expert:not([open]) summary:after {
+      transform: rotate(45deg);
+    }
+    #submit:disabled {
+      background: #dce7e1;
+      color: #466457;
+      border-color: transparent;
+      cursor: default;
+    }
+    #choices span {
+      overflow-wrap: anywhere;
+    }
+    #variant {
+      text-overflow: ellipsis;
+    }
+
     #notice {
       display: flex;
       align-items: center;
@@ -1132,16 +1205,15 @@
     <form id="form">
       <div class="row">
         <h2 class="grow" id="heading">Add model</h2>
-        <button type="button" id="close" aria-label="Close">✕</button>
-      </div>
-      <div id="imports">
-        <label for="source">Source</label
-        ><select id="source">
-          <option>Hugging Face</option>
-          <option>Direct HTTPS link</option>
+        <select id="source" aria-label="Source">
+          <option>Paste link</option>
+          <option>Direct link or package</option>
           <option>Shared folder (SMB)</option>
           <option>Upload from device</option>
         </select>
+        <button type="button" id="close" aria-label="Close">✕</button>
+      </div>
+      <div id="imports">
         <div id="device" hidden>
           <div class="pickers">
             <input type="file" id="uploadFiles" hidden multiple />
@@ -1166,22 +1238,30 @@
           </details>
         </div>
         <div id="hf">
-          <label for="repo">Public repository</label>
-          <div class="row">
-            <input id="repo" placeholder="owner/model" /><button
-              type="button"
-              id="preview"
-            >
-              Preview
-            </button>
+          <label for="repo">Model link</label>
+          <input
+            id="repo"
+            placeholder="https://huggingface.co/…"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            aria-describedby="pasteHelp"
+          />
+          <small id="pasteHelp"
+            >Hugging Face link, owner/model or direct HTTPS file</small
+          >
+          <p id="planStatus" role="status"></p>
+          <button type="button" id="preview" hidden>Retry</button>
+          <div id="variantRow" hidden>
+            <label for="variant">Choose a version</label
+            ><select id="variant"></select>
           </div>
-          <div id="selection" hidden>
-            <label
-              ><input id="all" type="checkbox" /> Select all downloadable
-              files</label
-            >
-            <div id="choices"></div>
-            <small id="total"></small>
+          <div id="estimate" hidden role="status">
+            <div class="row">
+              <strong class="grow" id="saveAs"></strong><b id="weight"></b>
+            </div>
+            <div id="picked"></div>
+            <small id="linked"></small>
           </div>
         </div>
         <div id="direct" hidden>
@@ -1190,11 +1270,7 @@
             <option value="">Custom URL</option>
           </select>
           <label for="url">File URL</label
-          ><input id="url" placeholder="https://…" /><label for="filename"
-            >Filename</label
-          ><input id="filename" placeholder="weights.gguf" /><label for="sha"
-            >SHA-256 (optional)</label
-          ><input id="sha" />
+          ><input id="url" placeholder="https://…" />
         </div>
       </div>
       <div id="smb" hidden>
@@ -1209,68 +1285,93 @@
         </p>
       </div>
       <div id="fields">
-        <div id="new">
-          <label for="folder">New folder name</label
-          ><input id="folder" placeholder="My model" />
-        </div>
-        <div id="edit" hidden>
-          <label for="title">Display name</label><input id="title" /><label
-            for="desc"
-            >Description</label
-          ><textarea rows="3" id="desc"></textarea>
-        </div>
-        <label for="kind">Library type</label
-        ><select id="kind"></select>
-        <div id="links">
-          <small>Linked runtimes</small>
-          <div id="targets"></div>
-          <label id="draftLabel">Draft model<select id="draft"></select></label>
-        </div>
-        <details id="metadata">
-          <summary>Capabilities &amp; tags</summary>
-          <div class="body">
-            <button type="button" id="suggest">
-              Suggest from Hugging Face
-            </button>
-            <small id="feedback" role="status"></small>
-            <fieldset>
-              <legend>Inputs</legend>
-              <div class="pills" id="inputs"></div>
-            </fieldset>
-            <fieldset>
-              <legend>Outputs</legend>
-              <div class="pills" id="outputs"></div>
-            </fieldset>
-            <label for="producer">Original producer</label
-            ><input
-              id="producer"
-              maxlength="120"
-              placeholder="Lab or creator"
-            />
-            <label for="quantizer">Quantizer</label
-            ><input
-              id="quantizer"
-              maxlength="120"
-              placeholder="Optional conversion team"
-            />
-            <label for="license">License</label
-            ><input
-              id="license"
-              maxlength="240"
-              placeholder="SPDX ID or custom license"
-            />
-            <label for="openness">Openness</label
-            ><select id="openness"></select>
-            <small
-              >Only choose fully open source if you have verified that
-              designation separately from the license.</small
-            >
-            <label for="tags">Tags</label
-            ><input id="tags" placeholder="coding, multilingual, research" />
-            <small>Separate up to 32 tags with commas.</small>
+        <details id="expert">
+          <summary id="expertTitle">Expert mode</summary>
+          <div class="expertBody">
+            <div id="selection" hidden>
+              <label
+                ><input id="all" type="checkbox" /> Select all downloadable
+                files</label
+              >
+              <div id="choices"></div>
+              <small id="total"></small>
+            </div>
+
+            <div id="fileOptions" hidden>
+              <label for="filename">Filename</label
+              ><input id="filename" placeholder="weights.gguf" /><label
+                for="sha"
+                >SHA-256 (optional)</label
+              ><input id="sha" />
+            </div>
+            <div id="new">
+              <label for="folder">New folder name</label
+              ><input id="folder" placeholder="My model" />
+            </div>
+            <div id="edit" hidden>
+              <label for="title">Display name</label><input id="title" /><label
+                for="desc"
+                >Description</label
+              ><textarea rows="3" id="desc"></textarea>
+            </div>
+            <label for="kind">Library type</label
+            ><select id="kind"></select>
+            <div id="links">
+              <small>Linked runtimes</small>
+              <div id="targets"></div>
+              <label id="draftLabel"
+                >Draft model<select id="draft"></select
+              ></label>
+            </div>
+            <details id="metadata">
+              <summary>Capabilities &amp; tags</summary>
+              <div class="body">
+                <button type="button" id="suggest">
+                  Suggest from Hugging Face
+                </button>
+                <small id="feedback" role="status"></small>
+                <fieldset>
+                  <legend>Inputs</legend>
+                  <div class="pills" id="inputs"></div>
+                </fieldset>
+                <fieldset>
+                  <legend>Outputs</legend>
+                  <div class="pills" id="outputs"></div>
+                </fieldset>
+                <label for="producer">Original producer</label
+                ><input
+                  id="producer"
+                  maxlength="120"
+                  placeholder="Lab or creator"
+                />
+                <label for="quantizer">Quantizer</label
+                ><input
+                  id="quantizer"
+                  maxlength="120"
+                  placeholder="Optional conversion team"
+                />
+                <label for="license">License</label
+                ><input
+                  id="license"
+                  maxlength="240"
+                  placeholder="SPDX ID or custom license"
+                />
+                <label for="openness">Openness</label
+                ><select id="openness"></select>
+                <small
+                  >Only choose fully open source if you have verified that
+                  designation separately from the license.</small
+                >
+                <label for="tags">Tags</label
+                ><input
+                  id="tags"
+                  placeholder="coding, multilingual, research"
+                />
+                <small>Separate up to 32 tags with commas.</small>
+              </div>
+            </details>
           </div>
         </details>
-
         <button class="primary" id="submit">Download to NAS</button>
       </div>
       <div id="transfer" hidden>
@@ -1463,6 +1564,10 @@
       input.onchange = () => selectUpload(input);
     }
     $("chooseFolder").hidden = !("webkitdirectory" in $("uploadFolder"));
+    $("modal").onclose = () => {
+      clearTimeout(timer);
+      epoch++;
+    };
     $("modal").oncancel = (e) => {
       if (uploadRequest) e.preventDefault();
     };
@@ -1501,6 +1606,7 @@
       $("progress").value = 0;
       $("sent").textContent = "Starting upload…";
       $("close").disabled = true;
+      $("source").disabled = true;
       $("imports").inert = true;
       $("fields").inert = true;
       $("cancelUpload").scrollIntoView({ block: "nearest" });
@@ -1545,6 +1651,7 @@
       } finally {
         uploadRequest = null;
         $("close").disabled = false;
+        $("source").disabled = false;
         $("imports").inert = false;
         $("fields").inert = false;
         $("transfer").hidden = true;
@@ -2297,6 +2404,10 @@
       $("smb").hidden = i !== 2;
       $("device").hidden = i !== 3;
       $("fields").hidden = i === 2;
+      $("expert").open = !quick();
+      $("expertTitle").hidden = !quick();
+      $("fileOptions").hidden = !!editing || i !== 1;
+      $("submit").disabled = quick() && !ready();
       $("submit").textContent = i === 3 ? "Upload to NAS" : "Download to NAS";
       $("mount").textContent =
         "Mac    smb://" +
@@ -2313,7 +2424,7 @@
       $("manifest").hidden = true;
       $("selectionInfo").textContent = "";
       $("fileList").replaceChildren();
-      epoch++;
+      resetQuick();
       editing = m;
       prepareCard(m);
       preview = null;
@@ -2334,7 +2445,7 @@
           );
       }
       source();
-      $("imports").hidden = $("new").hidden = !!m;
+      $("source").hidden = $("imports").hidden = $("new").hidden = !!m;
       $("edit").hidden = !m;
       $("heading").textContent = m
         ? "Edit details"
@@ -2345,16 +2456,427 @@
       $("title").value = m?.title || "";
       $("desc").value = m?.description || "";
       $("modal").showModal();
+      if (quick()) $("repo").focus();
     }
     const checked = () =>
       [...$("choices").querySelectorAll("input:checked")].map(
         (c) => preview.files[c.value],
       );
-    function count() {
-      let a = checked();
-      $("total").textContent =
-        a.length + " selected · " + bytes(a.reduce((s, f) => s + f.size, 0));
+    // Import planning is independent of the DOM. Keep previews free of writes.
+    function modelSource(input) {
+      const bad = () => {
+        throw Error(
+          "Paste a Hugging Face model link, owner/model or a direct HTTPS file link.",
+        );
+      };
+      let pieces;
+      if (/^https:\/\//i.test(input)) {
+        let url;
+        try {
+          url = new URL(input);
+        } catch {
+          bad();
+        }
+        if (url.username || url.password || /[\\\x00-\x1f]/.test(input)) bad();
+        const host = url.hostname.toLowerCase();
+        if (
+          ![
+            "hf.co",
+            "huggingface.co",
+            "www.huggingface.co",
+            "www.hf.co",
+          ].includes(host)
+        ) {
+          const raw = url.pathname.split("/").pop();
+          let filename;
+          try {
+            filename = decodeURIComponent(raw);
+          } catch {
+            bad();
+          }
+          if (
+            !filename ||
+            filename.startsWith(".") ||
+            /[\\/\x00-\x1f]/.test(filename) ||
+            /\.(part|tmp|crdownload)$/.test(filename)
+          )
+            throw Error(
+              "Use a direct file URL or choose Direct link to set your own filename.",
+            );
+          url.hash = "";
+          return { url: url.href, filename };
+        }
+        if (
+          url.port ||
+          ["revision", "ref"].some((key) => url.searchParams.has(key)) ||
+          /\/(?:\.|%2e){1,2}(?:\/|$)/i.test(input)
+        )
+          throw Error("Use a Hugging Face link on the main branch.");
+        try {
+          pieces = url.pathname
+            .slice(1)
+            .replace(/\/$/, "")
+            .split("/")
+            .map(decodeURIComponent);
+        } catch {
+          bad();
+        }
+      } else {
+        pieces = input.split("/");
+        if (pieces.length !== 2) bad();
+      }
+      const [owner, name, action, revision, ...path] = pieces;
+      if (
+        !owner ||
+        !name ||
+        ["datasets", "spaces", "collections", "api", "models"].includes(
+          owner.toLowerCase(),
+        ) ||
+        ![owner, name].every((v) => /^[\w-][\w.-]*$/.test(v)) ||
+        path.some((v) => !v || v.startsWith(".") || /[\\/\x00-\x1f]/.test(v))
+      )
+        bad();
+      const repo = owner + "/" + name;
+      if (pieces.length === 2) return { repo };
+      if (!["tree", "blob", "resolve"].includes(action)) bad();
+      if (revision !== "main")
+        throw Error(
+          "Only the main branch is supported. Paste a main link to continue.",
+        );
+      if (action === "tree")
+        return { repo, prefix: path.length ? path.join("/") + "/" : "" };
+      if (!path.length) bad();
+      return { repo, file: path.join("/") };
     }
+    function importChoices(source, files) {
+      const scoped = files.filter((f) =>
+        f.name.startsWith(source.prefix || ""),
+      );
+      if (source.file && !scoped.some((f) => f.name === source.file))
+        throw Error("That file isn't on main. Check the link.");
+      if (!scoped.length)
+        throw Error("No downloadable files found at this location.");
+      const groups = new Map(),
+        extras = [];
+      for (const file of scoped) {
+        const name = file.name;
+        const split = name.match(
+          /^(.*)-(\d{5})-of-(\d{5})(\.(?:gguf|safetensors|bin))$/i,
+        );
+        if (
+          !split &&
+          !/\.(gguf|safetensors|bin|pt|pth|onnx|h5|msgpack|ckpt|tflite|npz)$/i.test(
+            name,
+          )
+        ) {
+          extras.push(file);
+          continue;
+        }
+        const label = split ? split[1] + split[4] : name;
+        const key = JSON.stringify([label, split?.[3]]);
+        if (!groups.has(key))
+          groups.set(key, {
+            label,
+            files: [],
+            parts: new Set(),
+            total: split ? Number(split[3]) : 0,
+          });
+        const group = groups.get(key);
+        group.files.push(file);
+        if (split) group.parts.add(Number(split[2]));
+      }
+      const plans = [];
+      for (const group of groups.values()) {
+        const { label, parts, total } = group;
+        if (source.file && !group.files.some((f) => f.name === source.file))
+          continue;
+        if (
+          parts.size &&
+          (!total ||
+            parts.size !== total ||
+            [...parts].some((n) => n < 1 || n > total))
+        ) {
+          if (source.file)
+            throw Error(
+              "This split model is missing shards. Review files in Expert mode.",
+            );
+          continue;
+        }
+        const selected = [...group.files];
+        if (!source.file && !/\.gguf$/i.test(label)) {
+          const dir = label.slice(0, label.lastIndexOf("/") + 1);
+          for (const extra of extras) {
+            const leaf = extra.name.split("/").pop();
+            if (extra.name !== leaf && extra.name !== dir + leaf) continue;
+            if (
+              /\.index\.json$/i.test(leaf) &&
+              extra.name !== label + ".index.json"
+            )
+              continue;
+            if (
+              /\.(json|txt|model|tiktoken|vocab|merges|jinja)$/i.test(leaf) ||
+              extra.name === label + ".data"
+            )
+              selected.push(extra);
+          }
+        }
+        plans.push({ label, files: selected });
+      }
+      if (source.file && !plans.length)
+        return [
+          {
+            label: source.file,
+            files: scoped.filter((f) => f.name === source.file),
+          },
+        ];
+      if (
+        !source.file &&
+        plans.some(
+          (plan) => /\.gguf$/i.test(plan.label) && !/mmproj/i.test(plan.label),
+        )
+      ) {
+        return plans.filter((plan) => !/mmproj/i.test(plan.label));
+      }
+      if (!groups.size)
+        return scoped.map((file) => ({ label: file.name, files: [file] }));
+      return plans;
+    }
+    function suggestedFolder(base, existing) {
+      const name =
+        base
+          .replace(/[<>:"/\\|?*\x00-\x1f]/g, "-")
+          .replace(/^\.+|[. ]+$/g, "")
+          .trim() || "Model";
+      const names = new Set(existing.map((m) => m.id.toLowerCase()));
+      let value = name,
+        n = 2;
+      while (names.has(value.toLowerCase())) value = name + "-" + n++;
+      return value;
+    }
+    // End import planning
+    let sourcePlan = null,
+      plans = [],
+      timer,
+      busy = false,
+      autoLinks = true;
+    const quick = () => !editing && $("source").selectedIndex === 0;
+    function ready() {
+      if (!quick()) return true;
+      return !!(
+        sourcePlan &&
+        (sourcePlan.url ? val("filename") : preview && checked().length) &&
+        val("folder")
+      );
+    }
+    function updateEstimate() {
+      if (!quick()) return;
+      $("submit").disabled = busy || !ready();
+      const list = preview ? checked() : [];
+      const direct = sourcePlan?.url;
+      $("estimate").hidden = !direct && !list.length;
+      $("saveAs").textContent = val("folder");
+      const size = direct
+        ? Object.values(packages).find((p) => p.url === direct)?.size
+        : list.every((f) => f.size) && list.reduce((s, f) => s + f.size, 0);
+      $("weight").textContent = size ? bytes(size) : "Size checked on download";
+      const names = direct ? [val("filename")] : list.map((f) => f.name);
+      $("picked").textContent =
+        names.slice(0, 2).join(" · ") +
+        (names.length > 2 ? " + " + (names.length - 2) + " more" : "");
+      const linked = options().runtimes;
+      $("linked").textContent =
+        (direct ? "Direct HTTPS" : "Hugging Face") +
+        " · " +
+        names.length +
+        (names.length === 1 ? " file" : " files") +
+        (linked.length
+          ? " · " + linked.join(", ").replaceAll("Runtime-", "")
+          : "");
+    }
+    function inferLinks(names) {
+      if (!autoLinks || val("kind") !== "language") return;
+      const family = names.some(
+        (name) => /\.gguf$/i.test(name) && !/mmproj/i.test(name),
+      )
+        ? "llama.cpp"
+        : /^mlx-community\//i.test(sourcePlan?.repo || "") &&
+            names.some((name) => /\.safetensors$/i.test(name))
+          ? "oMLX"
+          : "";
+      const matches = models.filter(
+        (m) => isEngine(m) && m.id.startsWith("Runtime-" + family + "-"),
+      );
+      loadLinks({
+        runtimes: family && matches.length === 1 ? [matches[0].id] : [],
+      });
+    }
+    function count() {
+      const a = checked();
+      $("total").textContent =
+        a.length +
+        " selected · " +
+        bytes(a.reduce((s, f) => s + (f.size || 0), 0));
+      $("all").checked = a.length === preview.files.length;
+      $("all").indeterminate = !!a.length && !$("all").checked;
+      inferLinks(a.map((f) => f.name));
+      updateEstimate();
+    }
+    function choosePlan() {
+      const plan = plans[val("variant")];
+      const files = new Set(plan?.files || []);
+      for (const c of $("choices").querySelectorAll("input"))
+        c.checked = files.has(preview.files[c.value]);
+      $("error").textContent = "";
+      count();
+    }
+    function resetQuick() {
+      clearTimeout(timer);
+      epoch++;
+      preview = sourcePlan = null;
+      autoLinks = true;
+      plans = [];
+      $("selection").hidden =
+        $("variantRow").hidden =
+        $("estimate").hidden =
+        $("preview").hidden =
+          true;
+      $("choices").replaceChildren();
+      $("variant").replaceChildren();
+      $("planStatus").textContent = $("error").textContent = "";
+      $("fileOptions").hidden = $("source").selectedIndex !== 1;
+      for (const id of ["folder", "sha", "filename", "url"]) $(id).value = "";
+      $("kind").value =
+        section === "runtimes" ? "runtime" : val("category") || "language";
+      loadLinks(null);
+      prepareCard(null);
+    }
+    async function planLink() {
+      clearTimeout(timer);
+      if (!quick() || !val("repo")) return;
+      const stamp = ++epoch,
+        input = val("repo");
+      const current = () =>
+        stamp === epoch && quick() && input === val("repo") && $("modal").open;
+      $("preview").hidden = true;
+      $("error").textContent = "";
+      $("planStatus").textContent = "";
+      try {
+        const source = modelSource(input);
+        if (source.url) {
+          sourcePlan = source;
+          $("filename").value = source.filename;
+          $("fileOptions").hidden = false;
+          if (!val("folder"))
+            $("folder").value = suggestedFolder(
+              source.filename.replace(/\.[^.]+$/, ""),
+              models,
+            );
+          const preset = Object.entries(packages).find(
+            ([, p]) => p.url === source.url,
+          );
+          if (preset) {
+            $("preset").value = preset[0];
+            if (val("preset")) loadPackage();
+            $("sha").value = preset[1].sha;
+          } else inferLinks([source.filename]);
+          return;
+        }
+        $("planStatus").textContent = "Checking Hugging Face…";
+        const response = await api("preview", { repo: source.repo });
+        if (!current()) return;
+        sourcePlan = source;
+        preview = response;
+        $("planStatus").textContent = "";
+        const tags = preview.metadata?.tags || [];
+        if (autoLinks && val("kind") !== "runtime") {
+          if (tags.includes("automatic-speech-recognition"))
+            $("kind").value = "stt";
+          else if (tags.includes("text-to-speech")) $("kind").value = "tts";
+          else if (source.repo.endsWith("-DFlash2")) $("kind").value = "draft";
+          setLinks();
+        }
+        suggest(response.metadata || {});
+        if (!val("folder"))
+          $("folder").value = suggestedFolder(
+            source.repo.split("/")[1],
+            models,
+          );
+        $("selection").hidden = false;
+        $("choices").replaceChildren();
+        preview.files.forEach((f, i) => {
+          const l = el("label", ""),
+            c = document.createElement("input");
+          c.type = "checkbox";
+          c.value = i;
+          l.append(
+            c,
+            el("span", f.name, "grow"),
+            el("small", f.size ? bytes(f.size) : "—"),
+          );
+          $("choices").append(l);
+        });
+        count();
+        plans = importChoices(source, preview.files);
+        if (!plans.length)
+          throw Error("No complete model found. Choose files in Expert mode.");
+        $("variant").replaceChildren(new Option("Select a version…", ""));
+        plans.forEach((plan, i) => {
+          const total = plan.files.reduce((sum, f) => sum + (f.size || 0), 0);
+          $("variant").add(
+            new Option(
+              plan.label + (total ? " · " + bytes(total) : ""),
+              String(i),
+            ),
+          );
+        });
+        $("variantRow").hidden = plans.length === 1;
+        if (plans.length === 1) {
+          $("variant").value = "0";
+          choosePlan();
+        }
+      } catch (e) {
+        if (!current()) return;
+        $("planStatus").textContent = e.message;
+        $("preview").hidden = !!preview;
+      } finally {
+        if (current()) updateEstimate();
+      }
+    }
+    $("variant").onchange = choosePlan;
+    $("choices").onchange = () => {
+      $("variant").value = "";
+      count();
+    };
+    $("all").onchange = () => {
+      for (const c of $("choices").querySelectorAll("input"))
+        c.checked = $("all").checked;
+      $("choices").onchange();
+    };
+    $("preview").onclick = planLink;
+    $("repo").oninput = () => {
+      resetQuick();
+      updateEstimate();
+      if (val("repo")) timer = setTimeout(planLink, 350);
+    };
+    $("repo").onkeydown = (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        if (!sourcePlan) planLink();
+      }
+    };
+    $("folder").oninput = updateEstimate;
+    $("filename").oninput = () => {
+      if (quick()) {
+        inferLinks([val("filename")]);
+        updateEstimate();
+      }
+    };
+    $("expert").addEventListener("change", (e) => {
+      if (e.target.closest("#links, #kind")) {
+        autoLinks = false;
+        updateEstimate();
+      }
+    });
     function showFormError(message) {
       const error = $("error");
       error.textContent = message;
@@ -2362,45 +2884,11 @@
       error.focus({ preventScroll: true });
       error.scrollIntoView({ block: "nearest" });
     }
-    $("preview").onclick = async () => {
-      $("error").textContent = "";
-      $("preview").disabled = true;
-      $("preview").textContent = "Loading…";
-      try {
-        const repo = val("repo"),
-          stamp = epoch,
-          response = await api("preview", { repo });
-        if (stamp !== epoch || repo !== val("repo")) return;
-        preview = response;
-        suggest(response.metadata);
-        $("choices").replaceChildren();
-        $("selection").hidden = false;
-        $("all").checked = false;
-        if (!val("folder")) $("folder").value = repo.split("/").pop();
-        preview.files.forEach((f, i) => {
-          const l = el("label", ""),
-            c = document.createElement("input");
-          c.type = "checkbox";
-          c.value = i;
-          c.onchange = count;
-          l.append(c, el("span", f.name, "grow"), el("small", bytes(f.size)));
-          $("choices").append(l);
-        });
-        count();
-      } catch (e) {
-        showFormError(e.message);
-      } finally {
-        $("preview").disabled = false;
-        $("preview").textContent = "Preview";
-      }
-    };
-    $("all").onchange = () => {
-      for (const c of $("choices").querySelectorAll("input"))
-        c.checked = $("all").checked;
-      count();
-    };
     $("form").onsubmit = async (e) => {
       e.preventDefault();
+      if (busy || !ready()) return;
+      busy = true;
+      const stamp = epoch;
       $("error").textContent = "";
       try {
         dismissed = "";
@@ -2414,8 +2902,8 @@
           });
         else {
           let data = { id: val("folder"), ...options() };
-          if (!data.runtimes.length) delete data.runtimes;
-          if (!data.draft) delete data.draft;
+          if (!data.runtimes.length && !quick()) delete data.runtimes;
+          if (!data.draft && !quick()) delete data.draft;
           if (!data.id) throw Error("Choose a new folder name");
           if ($("source").selectedIndex === 3) {
             if (models.some((m) => m.id === data.id))
@@ -2423,8 +2911,18 @@
             await upload(data);
             uploads = [];
             switchTab(data.kind === "runtime" ? "runtimes" : "models");
-          } else if ($("source").selectedIndex === 0) {
-            if (!preview || preview.repo !== val("repo") || !checked().length)
+          } else if (quick() && sourcePlan.url) {
+            Object.assign(data, {
+              url: sourcePlan.url,
+              filename: val("filename"),
+              sha256: val("sha"),
+            });
+          } else if (quick()) {
+            if (
+              !preview ||
+              preview.repo !== sourcePlan.repo ||
+              !checked().length
+            )
               throw Error("Preview and select one or more files");
             const selected = checked();
             await api("space", {
@@ -2432,9 +2930,11 @@
             });
             if (
               !$("modal").open ||
-              $("source").selectedIndex !== 0 ||
+              !quick() ||
+              data.id !== val("folder") ||
               !preview ||
-              preview.repo !== val("repo") ||
+              stamp !== epoch ||
+              preview.repo !== sourcePlan?.repo ||
               selected.length !== checked().length ||
               checked().some((f, i) => f !== selected[i])
             )
@@ -2455,14 +2955,15 @@
           }
           if ($("source").selectedIndex !== 3) await api("import", data);
         }
-        $("modal").close();
+        if (stamp === epoch) $("modal").close();
         lastState = "";
         refresh();
         poll();
       } catch (e) {
-        showFormError(e.message);
+        if (stamp === epoch) showFormError(e.message);
       } finally {
-        $("submit").disabled = false;
+        busy = false;
+        $("submit").disabled = !ready();
       }
     };
     let lastState;
@@ -2509,20 +3010,14 @@
         n.dataset.state = "error";
       }
     }
-    $("repo").oninput = () => {
-      epoch++;
-      if (preview) prepareCard(null);
-      if (preview && val("folder") === preview.repo.split("/").pop())
-        $("folder").value = "";
-      preview = null;
-      $("selection").hidden = true;
-    };
     $("sort").onchange = render;
     $("search").oninput = render;
     $("source").onchange = () => {
+      resetQuick();
+      $("preset").value = "";
+      $("repo").value = "";
+      if ($("source").selectedIndex === 3) $("folder").value = lastFolder;
       source();
-      prepareCard(null);
-      if (preview && $("source").selectedIndex === 0) suggest(preview.metadata);
     };
     function resume() {
       if (!document.hidden) checkSession().catch(() => {});

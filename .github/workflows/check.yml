@@ -15,5 +15,6 @@ jobs:
           persist-credentials: false
       - run: bash -n install.sh
       - run: python3 -m unittest -v
+      - run: node test_import.cjs
       - run: |
           node -e "const html=require('fs').readFileSync('index.html','utf8');new Function(html.split('<script>')[1].split('</script>')[0])"
