@@ -14,7 +14,9 @@ import shutil
 import socket
 import ssl
 import threading
+import time
 from collections import Counter
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urljoin, urlsplit
@@ -977,6 +979,146 @@ def restore(host, model_id, runtime_id, include_draft, guide_only=False):
     return "\n".join(commands) + "\n"
 
 
+BROWSER = "/api/localface/"
+TTL = 90 * 86400
+SESSION_DIR = ".localface-sessions"
+SESSION_LOCK = threading.Lock()
+
+
+def key_matches(candidate):
+    return isinstance(candidate, str) and hmac.compare_digest(
+        candidate.encode(), KEY.encode()
+    )
+
+
+def session_record(token, host, action="check", duration=0):
+    """Only store a signed expiry under a one-way identifier, never the cookie."""
+    if not re.fullmatch("[a-f0-9]{64}", token):
+        return False
+
+    def sign(value):
+        return hmac.digest(
+            KEY.encode(), f"localface:{token}:{host}:{value}".encode(), "sha256"
+        ).hex()
+
+    marker = sign("id")
+    directory = ROOT / SESSION_DIR
+    with SESSION_LOCK:
+        if action == "create":
+            directory.mkdir(mode=0o700, exist_ok=True)
+        try:
+            fd = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return False
+        try:
+            if action == "create":
+                expiry = str(int(time.time()) + duration)
+                record = expiry + " " + sign(expiry)
+                with os.fdopen(
+                    os.open(
+                        marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd
+                    ),
+                    "w",
+                ) as f:
+                    f.write(record)
+                return True
+            if action == "delete":
+                os.unlink(marker, dir_fd=fd)
+                return True
+            with os.fdopen(
+                os.open(marker, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd),
+                "rb",
+            ) as f:
+                record = f.read(96)
+            match = re.fullmatch(rb"([0-9]{10}) ([0-9a-f]{64})", record)
+            if not match:
+                return False
+            expiry, mac = match.groups()
+            if not hmac.compare_digest(mac.decode(), sign(expiry.decode())):
+                return False
+            if int(expiry) <= time.time():
+                os.unlink(marker, dir_fd=fd)
+                return False
+            return True
+        except FileNotFoundError:
+            return False
+        finally:
+            os.close(fd)
+
+
+def receive_upload(stream, length):
+    """An 8-byte manifest length, UTF-8 JSON, then ordered raw files."""
+    prefix = stream.read(8)
+    if not re.fullmatch(rb"[0-9]{8}", prefix) or not 0 < int(prefix) <= min(
+        1024 * 1024, length - 8
+    ):
+        raise ValueError("Invalid upload header")
+    data = json.loads(stream.read(int(prefix)))
+    name = data["id"]
+    if not isinstance(name, str) or "/" in name:
+        raise ValueError("Use one folder name")
+    dest = safe(name)
+    if dest.exists():
+        raise FileExistsError()
+    metadata = {**settings(data), **model_info(data)}
+    files = data["files"]
+    if not isinstance(files, list) or not 0 < len(files) <= 10000:
+        raise ValueError("Choose between 1 and 10,000 files")
+    remaining = length - 8 - int(prefix)
+    seen = set()
+    for entry in files:
+        path = entry["name"]
+        size = entry["size"]
+        if not isinstance(path, str) or type(size) is not int or size < 0:
+            raise ValueError("Invalid file path or size")
+        safe(name + "/" + path)
+        if path.casefold() in seen:
+            raise ValueError("Duplicate filename")
+        seen.add(path.casefold())
+        remaining -= size
+    if remaining != 0:
+        raise ValueError("File sizes do not match")
+    stage = ROOT / (".localface-import-" + secrets.token_hex(12))
+    stage.mkdir(mode=0o700)
+    try:
+        for entry in files:
+            parts = entry["name"].split("/")
+            fd = os.open(stage, os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                for part in parts[:-1]:
+                    try:
+                        os.mkdir(part, dir_fd=fd)
+                    except FileExistsError:
+                        pass
+                    child = os.open(part, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                    os.close(fd)
+                    fd = child
+                flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
+                with os.fdopen(
+                    os.open(parts[-1], flags, 0o664, dir_fd=fd), "wb"
+                ) as out:
+                    remaining = entry["size"]
+                    while remaining:
+                        chunk = stream.read(min(remaining, 1024 * 1024))
+                        if not chunk:
+                            raise ValueError("Upload interrupted")
+                        out.write(chunk)
+                        remaining -= len(chunk)
+            finally:
+                os.close(fd)
+        if stage.is_symlink():
+            raise ValueError("Invalid staging folder")
+        save_meta(stage, metadata)
+        stage.chmod(0o775)
+        if dest.exists() or dest.is_symlink():
+            raise FileExistsError()
+        stage.rename(dest)
+        return {"ok": True, "id": name}
+    finally:
+        if stage.exists() and not stage.is_symlink():
+            shutil.rmtree(stage)
+
+
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
@@ -1002,7 +1144,53 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
+    def token(self):
+        cookies = SimpleCookie()
+        try:
+            cookies.load(self.headers.get("Cookie", ""))
+        except CookieError:
+            return ""
+        return cookies["lf_device"].value if "lf_device" in cookies else ""
+
+    def signed_in(self):
+        try:
+            return session_record(self.token(), self.headers.get("Host", ""))
+        except OSError:
+            return False
+
+    def sign(self, login):
+        host = self.headers["Host"]
+        token = ""
+        max_age = "; Max-Age=0"
+        try:
+            if login:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 4096:
+                    raise ValueError()
+                data = json.loads(self.rfile.read(size))
+                if not isinstance(data, dict) or not key_matches(data.get("key")):
+                    return self.send({"error": "Check your admin key."}, 403)
+                remember = data.get("remember", True) is True
+                max_age = f"; Max-Age={TTL}" if remember else ""
+                token = secrets.token_hex(32)
+                session_record(token, host, "create", TTL if remember else 86400)
+            session_record(self.token(), host, "delete")
+        except ValueError:
+            return self.send({"error": "Invalid sign-in request."}, 400)
+        except OSError:
+            return self.send(
+                {
+                    "error": "Cannot save device settings. Check model share permissions."
+                },
+                503,
+            )
+        secure = "; Secure" if self.headers["Origin"].startswith("https://") else ""
+        cookie = f"lf_device={token}; Path={BROWSER}; HttpOnly; SameSite=Strict{secure}{max_age}"
+        return self.send({"signedIn": login}, headers={"Set-Cookie": cookie})
+
     def do_GET(self):
+        if self.path == BROWSER + "session":
+            return self.send({"signedIn": self.signed_in()})
         u = urlsplit(self.path)
         if u.path.startswith("/hf/"):
             return self.hub_request(u)
@@ -1217,12 +1405,59 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/hf/"):
             return self.hub_request(urlsplit(self.path))
         global TASK
-        if not hmac.compare_digest(
-            self.headers.get("X-Admin-Key", "").encode(), KEY.encode()
-        ):
+        if self.path.startswith(BROWSER):
+            host = self.headers.get("Host", "")
+            if (
+                not host
+                or self.headers.get("Origin")
+                not in ("http://" + host, "https://" + host)
+                or self.headers.get("X-LocalFace") != "1"
+            ):
+                return self.send(
+                    {"error": "Open LocalFace directly from its usual address."}, 403
+                )
+            action = self.path[len(BROWSER) :]
+            if action in ("login", "logout"):
+                return self.sign(action == "login")
+            if not self.signed_in():
+                return self.send({"error": "Sign in to continue."}, 401)
+            self.path = "/api/" + action
+        elif not key_matches(self.headers.get("X-Admin-Key", "")):
             return self.send({"error": "Check your admin key"}, 403)
         try:
             length = int(self.headers.get("Content-Length", "0"))
+            if self.path == "/api/upload":
+                if (
+                    self.headers.get("Transfer-Encoding")
+                    or len(self.headers.get_all("Content-Length", [])) != 1
+                    or length < 8
+                ):
+                    return self.send({"error": "Expected a fixed-length upload."}, 400)
+                if not LOCK.acquire(False):
+                    return self.send({"error": "Another transfer is running."}, 409)
+                TASK = {"state": "uploading"}
+                try:
+                    result = receive_upload(self.rfile, length)
+                    TASK = {"state": "complete", "file": result["id"]}
+                except FileExistsError:
+                    return self.send(
+                        {
+                            "error": "Folder or filename already exists. Choose another name."
+                        },
+                        409,
+                    )
+                except OSError:
+                    return self.send(
+                        {
+                            "error": "Upload failed. Check free space and share permissions."
+                        },
+                        500,
+                    )
+                finally:
+                    if TASK["state"] == "uploading":
+                        TASK = {"state": "idle"}
+                    LOCK.release()
+                return self.send(result, 201)
             if not 0 < length < 1024 * 1024:
                 raise ValueError("Invalid request length")
             data = json.loads(self.rfile.read(length))

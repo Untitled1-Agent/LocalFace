@@ -826,6 +826,98 @@
         flex-basis: 100%;
       }
     }
+    #account,
+    .pickers {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    #account {
+      padding: 10px 12px;
+      min-height: 44px;
+      background: transparent;
+    }
+    #account.signed {
+      color: #14563e;
+      background: #e2f1e7;
+      border-color: transparent;
+    }
+    #login {
+      width: min(420px, 94vw);
+    }
+    #loginError {
+      color: #942d20;
+    }
+    #loginError:empty,
+    #error:empty {
+      display: none;
+    }
+    #loginSubmit,
+    #progress {
+      width: 100%;
+      margin-top: 16px;
+      accent-color: #17674c;
+    }
+    #progress {
+      margin-bottom: 10px;
+    }
+    #progress,
+    #selectionInfo {
+      color: #14563e;
+    }
+    #fileList {
+      max-height: 165px;
+      overflow: auto;
+      overflow-wrap: anywhere;
+      font-size: 13px;
+      padding: 0 12px 0 32px;
+    }
+    #manifest summary {
+      padding: 12px 14px;
+      justify-content: space-between;
+    }
+    .pickers {
+      margin: 16px 0 6px;
+      flex-wrap: wrap;
+    }
+    #modal:has(#transfer:not([hidden])) #submit {
+      display: none;
+    }
+    @media (max-width: 500px) {
+      #account svg {
+        display: none;
+      }
+      .accountBar {
+        gap: 6px;
+      }
+      #account,
+      #add {
+        padding: 9px;
+        font-size: 13px;
+      }
+      .brand {
+        gap: 5px;
+      }
+      .brand svg {
+        width: 29px;
+      }
+      nav {
+        gap: 4px;
+      }
+    }
+    @media (max-width: 355px) {
+      .brand svg {
+        display: none;
+      }
+      #account,
+      #add {
+        font-size: 12px;
+        padding: 7px;
+      }
+      .brand {
+        font-size: 17px;
+      }
+    }
   </style>
   <header>
     <nav>
@@ -842,7 +934,22 @@
           /></svg
         >LocalFace
       </div>
-      <button class="primary" id="add">＋ Add model</button>
+      <div class="row accountBar">
+        <button id="account">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            aria-hidden="true"
+          >
+            <circle cx="8" cy="5" r="3" />
+            <path d="M2 15a6 5 0 0 1 12 0" /></svg
+          ><span id="accountText">Sign in</span></button
+        ><button class="primary" id="add">＋ Add model</button>
+      </div>
     </nav>
   </header>
   <main>
@@ -978,20 +1085,44 @@
       >Download restore script</a
     >
   </dialog>
+  <dialog id="login" aria-labelledby="loginTitle">
+    <div class="row">
+      <h2 class="grow" id="loginTitle">Sign in</h2>
+      <button id="loginClose" aria-label="Close sign in">✕</button>
+    </div>
+    <form id="auth">
+      <p class="muted" id="loginReason">
+        Sign in to add models and edit the library.
+      </p>
+      <label for="key">Admin key</label
+      ><input
+        id="key"
+        type="password"
+        placeholder="From the installer"
+        autocomplete="off"
+        required
+        maxlength="1024"
+      />
+      <label class="row" for="remember"
+        ><input id="remember" type="checkbox" checked />Remember this browser
+        for 90 days</label
+      >
+      <small>Only on a private device and trusted network.</small>
+      <div class="actions">
+        <button id="loginSubmit" class="primary">Sign in</button>
+      </div>
+    </form>
+    <div id="sessionPanel" hidden>
+      <p>You're signed in as the library administrator on this browser.</p>
+      <button id="logout">Sign out</button>
+    </div>
+    <p role="alert" id="loginError"></p>
+  </dialog>
   <dialog id="modal">
     <form id="form">
       <div class="row">
         <h2 class="grow" id="heading">Add model</h2>
         <button type="button" id="close" aria-label="Close">✕</button>
-      </div>
-      <div id="auth">
-        <label for="key">Admin key</label
-        ><input
-          id="key"
-          type="password"
-          placeholder="Printed by the installer"
-          autocomplete="off"
-        />
       </div>
       <div id="imports">
         <label for="source">Source</label
@@ -999,7 +1130,31 @@
           <option>Hugging Face</option>
           <option>Direct HTTPS link</option>
           <option>Shared folder (SMB)</option>
+          <option>Upload from device</option>
         </select>
+        <div id="device" hidden>
+          <div class="pickers">
+            <input type="file" id="uploadFiles" hidden multiple />
+            <input
+              type="file"
+              id="uploadFolder"
+              hidden
+              webkitdirectory
+              multiple
+            />
+            <button id="chooseFiles" type="button">Choose files</button
+            ><button type="button" id="chooseFolder">Choose folder</button>
+          </div>
+          <small
+            >Pick multiple files or a single folder with subfolders. Hidden and
+            unfinished files are skipped.</small
+          >
+          <p id="selectionInfo" role="status"></p>
+          <details id="manifest" hidden>
+            <summary>Review files</summary>
+            <ul id="fileList"></ul>
+          </details>
+        </div>
         <div id="hf">
           <label for="repo">Public repository</label>
           <div class="row">
@@ -1105,9 +1260,17 @@
             <small>Separate up to 32 tags with commas.</small>
           </div>
         </details>
-        <p id="error" role="alert"></p>
+
         <button class="primary" id="submit">Download to NAS</button>
       </div>
+      <div id="transfer" hidden>
+        <progress id="progress" max="1"></progress>
+        <div class="row">
+          <small class="grow" id="sent" role="status"></small
+          ><button type="button" id="cancelUpload">Cancel upload</button>
+        </div>
+      </div>
+      <p id="error" role="alert"></p>
     </form>
   </dialog>
   <script>
@@ -1144,23 +1307,221 @@
       previous = "",
       editing = null,
       preview = null;
+    let signed = false,
+      afterLogin = null,
+      uploadRequest = null,
+      uploads = [],
+      lastFolder = "";
+    const browser = "/api/localface/";
+    function setUser(state) {
+      signed = state;
+      $("accountText").textContent = state ? "Admin" : "Sign in";
+      $("account").classList.toggle("signed", state);
+      $("account").setAttribute(
+        "aria-label",
+        state ? "Admin · Manage sign-in" : "Sign in",
+      );
+    }
+    async function checkSession() {
+      const result = await fetch(browser + "session");
+      if (!result.ok) throw Error("Unable to reach the library.");
+      setUser((await result.json()).signedIn);
+      return signed;
+    }
+    function manage(next, reason) {
+      if ($("login").open) return;
+      afterLogin = next;
+      $("key").value = "";
+      $("loginError").textContent = "";
+      $("auth").hidden = signed;
+      $("sessionPanel").hidden = !signed;
+      $("loginTitle").textContent = signed ? "This browser" : "Sign in";
+      $("loginReason").textContent =
+        reason || "Sign in to add models and edit the library.";
+      $("login").showModal();
+      (signed ? $("logout") : $("key")).focus();
+    }
+    $("account").onclick = () => manage(null);
+    $("loginClose").onclick = () => $("login").close();
+    $("login").onclose = () => {
+      $("key").value = "";
+      afterLogin = null;
+    };
+    $("auth").onsubmit = async (e) => {
+      e.preventDefault();
+      $("loginSubmit").disabled = true;
+      $("loginClose").disabled = true;
+      const key = val("key");
+      $("key").value = "";
+      try {
+        await api("login", { key, remember: $("remember").checked });
+        if (!(await checkSession()))
+          throw Error("Enable cookies for this address and try again.");
+        const next = afterLogin;
+        $("login").close();
+        if (next) next();
+      } catch (err) {
+        $("loginError").textContent = err.message;
+        $("key").focus();
+      } finally {
+        $("loginSubmit").disabled = false;
+        $("loginClose").disabled = false;
+      }
+    };
+    $("logout").onclick = async () => {
+      try {
+        await api("logout", {});
+        setUser(false);
+        $("login").close();
+      } catch (err) {
+        $("loginError").textContent = err.message;
+      }
+    };
+    function expired() {
+      setUser(false);
+      manage(
+        null,
+        "Your session ended. Sign in, then retry your last action. Your form is still here.",
+      );
+      return Error("Please sign in and retry.");
+    }
     async function api(url, data) {
       const r = await fetch(
-        "/api/" + url,
+        data ? browser + url : "/api/" + url,
         data
           ? {
               method: "POST",
               headers: {
                 "Content-Type": "application/json",
-                "X-Admin-Key": val("key"),
+                "X-LocalFace": "1",
               },
               body: JSON.stringify(data),
             }
           : {},
       );
+      if (r.status === 401) throw expired();
       const result = await r.json();
       if (!r.ok) throw Error(result.error || "Request failed");
       return result;
+    }
+    function selectUpload(input) {
+      const files = Array.from(input.files);
+      if (!files.length) return;
+      const dir = files[0].webkitRelativePath?.split("/")[0];
+      $("error").textContent = "";
+      uploads = [];
+      let total = 0;
+      for (const file of files) {
+        const path = file.webkitRelativePath || file.name;
+        const parts = path.split("/");
+        if (
+          parts.some(
+            (p) => p.startsWith(".") || /\.(tmp|part|crdownload)$/.test(p),
+          )
+        )
+          continue;
+        const name = dir ? parts.slice(1).join("/") : file.name;
+        uploads.push({ file, name, size: file.size });
+        total += file.size;
+      }
+      input.value = "";
+      const suggestion = dir || files[0].name.replace(/\.[^.]+$/, "");
+      if (!val("folder") || val("folder") === lastFolder)
+        $("folder").value = suggestion;
+      lastFolder = suggestion;
+      const skipped = files.length - uploads.length;
+      $("selectionInfo").textContent =
+        uploads.length +
+        " selected · " +
+        bytes(total) +
+        (skipped ? " · " + skipped + " skipped" : "");
+      $("manifest").hidden = !uploads.length;
+      $("fileList").replaceChildren(
+        ...uploads
+          .slice(0, 100)
+          .map((e) => el("li", e.name + " · " + bytes(e.size))),
+      );
+      if (uploads.length > 100)
+        $("fileList").append(
+          el("li", "Plus " + (uploads.length - 100) + " more"),
+        );
+    }
+    for (const type of ["Files", "Folder"]) {
+      const input = $("upload" + type);
+      $("choose" + type).onclick = () => input.click();
+      input.onchange = () => selectUpload(input);
+    }
+    $("chooseFolder").hidden = !("webkitdirectory" in $("uploadFolder"));
+    $("modal").oncancel = (e) => {
+      if (uploadRequest) e.preventDefault();
+    };
+    $("cancelUpload").onclick = () => uploadRequest?.abort();
+    async function upload(data) {
+      if (!uploads.length) throw Error("Choose files or a folder to upload.");
+      if (!(await checkSession())) throw expired();
+      const manifest = new Blob([
+        JSON.stringify({
+          ...data,
+          files: uploads.map(({ name, size }) => ({ name, size })),
+        }),
+      ]);
+      if (manifest.size > 1048576 || uploads.length > 10000)
+        throw Error("Too many paths. Copy this folder by SMB instead.");
+      const body = new Blob(
+        [
+          String(manifest.size).padStart(8, "0"),
+          manifest,
+          ...uploads.map((u) => u.file),
+        ],
+        { type: "application/octet-stream" },
+      );
+      $("transfer").hidden = false;
+      $("progress").value = 0;
+      $("sent").textContent = "Starting upload…";
+      $("close").disabled = true;
+      $("imports").inert = true;
+      $("fields").inert = true;
+      $("cancelUpload").scrollIntoView({ block: "nearest" });
+      try {
+        await new Promise((resolve, reject) => {
+          const xhr = (uploadRequest = new XMLHttpRequest());
+          xhr.open("POST", browser + "upload");
+          xhr.setRequestHeader("X-LocalFace", "1");
+          xhr.responseType = "json";
+          xhr.upload.onprogress = (e) => {
+            $("progress").value = e.loaded / body.size;
+            $("sent").textContent =
+              e.loaded >= body.size
+                ? "Finishing on NAS…"
+                : bytes(e.loaded) + " of " + bytes(body.size);
+          };
+          xhr.onload = () => {
+            if (xhr.status === 401) return reject(expired());
+            if (xhr.status === 201 && xhr.response?.ok) return resolve();
+            reject(
+              Error(
+                xhr.response?.error ||
+                  "Upload failed. Check your connection and try again.",
+              ),
+            );
+          };
+          xhr.onabort = () =>
+            reject(Error("Upload canceled. Your selection is ready to retry."));
+          xhr.onerror = () =>
+            reject(
+              Error(
+                "Upload interrupted. Check your connection, folder name and available space.",
+              ),
+            );
+          xhr.send(body);
+        });
+      } finally {
+        uploadRequest = null;
+        $("close").disabled = false;
+        $("imports").inert = false;
+        $("fields").inert = false;
+        $("transfer").hidden = true;
+      }
     }
     const labels = {
       language: "Language",
@@ -1906,7 +2267,9 @@
       $("hf").hidden = i !== 0;
       $("direct").hidden = i !== 1;
       $("smb").hidden = i !== 2;
-      $("auth").hidden = $("fields").hidden = i === 2;
+      $("device").hidden = i !== 3;
+      $("fields").hidden = i === 2;
+      $("submit").textContent = i === 3 ? "Upload to NAS" : "Download to NAS";
       $("mount").textContent =
         "Mac    smb://" +
         location.hostname +
@@ -1914,7 +2277,14 @@
         location.hostname +
         "\\models";
     }
-    function show(m) {
+    async function show(m) {
+      if (!(await checkSession().catch(() => false)))
+        return manage(() => show(m));
+      uploads = [];
+      lastFolder = "";
+      $("manifest").hidden = true;
+      $("selectionInfo").textContent = "";
+      $("fileList").replaceChildren();
       epoch++;
       editing = m;
       prepareCard(m);
@@ -2012,7 +2382,13 @@
           if (!data.runtimes.length) delete data.runtimes;
           if (!data.draft) delete data.draft;
           if (!data.id) throw Error("Choose a new folder name");
-          if ($("source").selectedIndex === 0) {
+          if ($("source").selectedIndex === 3) {
+            if (models.some((m) => m.id === data.id))
+              throw Error("Folder already exists. Choose another name.");
+            await upload(data);
+            uploads = [];
+            switchTab(data.kind === "runtime" ? "runtimes" : "models");
+          } else if ($("source").selectedIndex === 0) {
             if (!preview || preview.repo !== val("repo") || !checked().length)
               throw Error("Preview and select one or more files");
             Object.assign(data, {
@@ -2029,7 +2405,7 @@
               sha256: val("sha"),
             });
           }
-          await api("import", data);
+          if ($("source").selectedIndex !== 3) await api("import", data);
         }
         $("modal").close();
         lastState = "";
@@ -2064,7 +2440,9 @@
                   bytes(t.done) +
                   " / " +
                   bytes(t.total)
-                : "Preparing download…";
+                : t.state === "uploading"
+                  ? "Uploading to NAS…"
+                  : "Preparing download…";
         if (["complete", "error"].includes(t.state)) {
           const close = el("button", "✕");
           close.setAttribute("aria-label", "Dismiss");
@@ -2098,6 +2476,7 @@
       prepareCard(null);
       if (preview && $("source").selectedIndex === 0) suggest(preview.metadata);
     };
+    checkSession().catch(() => {});
     $("add").onclick = () => show(null);
     $("close").onclick = () => $("modal").close();
     refresh();

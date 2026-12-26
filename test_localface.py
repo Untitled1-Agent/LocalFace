@@ -420,3 +420,121 @@ class Library(unittest.TestCase):
                 repo, cache_dir=cache, token=False, endpoint=endpoint, revision=info.sha
             )
             self.assertEqual((Path(path) / "weights.gguf").read_bytes(), b"0123456789")
+
+    def browser(self, action, data, cookie="", origin="http", header=True):
+        host, port = self.httpd.server_address
+        c = http.client.HTTPConnection(host, port, timeout=5)
+        headers = {"Origin": f"{origin}://{host}:{port}", "Cookie": cookie}
+        if header:
+            headers["X-LocalFace"] = "1"
+        try:
+            c.request(
+                "POST",
+                server.BROWSER + action,
+                body=data if isinstance(data, bytes) else json.dumps(data),
+                headers=headers,
+            )
+            r = c.getresponse()
+            return r.status, r.getheader("Set-Cookie", ""), r.read()
+        finally:
+            c.close()
+
+    def test_device_login(self):
+        def active(cookie):
+            return json.loads(
+                self.get(server.BROWSER + "session", {"Cookie": cookie})[1]
+            )["signedIn"]
+
+        self.assertFalse(active(""))
+        self.assertEqual(self.browser("login", {"key": "wrong"})[0], 403)
+        status, header, _ = self.browser("login", {"key": server.KEY})
+        self.assertEqual(status, 200)
+        for part in (
+            "HttpOnly",
+            "SameSite=Strict",
+            "Max-Age=7776000",
+            "Path=/api/localface/",
+        ):
+            self.assertIn(part, header)
+        cookie = header.split(";")[0]
+        self.assertTrue(active(cookie))
+        with patch.object(server, "KEY", secrets.token_urlsafe(24)):
+            self.assertFalse(active(cookie))
+        edit = {"id": "Sample", "title": "Edited"}
+        self.assertEqual(self.browser("edit", edit, cookie, header=False)[0], 403)
+        self.assertEqual(self.browser("edit", edit, cookie, origin="null")[0], 403)
+        self.assertEqual(self.browser("edit", edit, cookie)[0], 200)
+        self.assertEqual(self.get("/api/edit", {"Cookie": cookie}, edit)[0], 403)
+        self.assertEqual(self.browser("logout", {}, cookie)[0], 200)
+        self.assertFalse(active(cookie))
+        self.assertEqual(self.browser("edit", edit, cookie)[0], 401)
+        _, header, _ = self.browser(
+            "login", {"key": server.KEY, "remember": False}, origin="https"
+        )
+        self.assertNotIn("Max-Age", header)
+        self.assertIn("Secure", header)
+        with patch.object(server.time, "time", return_value=2100000000):
+            self.assertFalse(active(header.split(";")[0]))
+
+    def test_device_record_integrity(self):
+        _, header, _ = self.browser("login", {"key": server.KEY})
+        marker = next((server.ROOT / server.SESSION_DIR).iterdir())
+        self.assertNotIn(server.KEY, marker.read_text())
+        self.assertNotIn(header.split(";")[0].split("=")[1], marker.read_text())
+        marker.write_text("2100000000 " + "0" * 64)
+        self.assertEqual(
+            self.browser("edit", {"id": "Sample"}, header.split(";")[0])[0], 401
+        )
+
+    def test_upload(self):
+        _, header, _ = self.browser("login", {"key": server.KEY})
+        cookie = header.split(";")[0]
+
+        def frame(name, paths):
+            manifest = json.dumps(
+                dict(
+                    id=name,
+                    files=[dict(name=p, size=4) for p in paths],
+                    kind="tts",
+                    tags=["test"],
+                    runtimes=["Tool"],
+                )
+            ).encode()
+            return f"{len(manifest):08d}".encode() + manifest + b"abcd" * len(paths)
+
+        blob = frame("New model", ["sub/a.gguf", "vocab/model.json"])
+        self.assertEqual(self.browser("upload", blob)[0], 401)
+        self.assertEqual(self.browser("upload", blob, cookie)[0], 201)
+        self.assertEqual((server.ROOT / "New model/sub/a.gguf").read_bytes(), b"abcd")
+        model = server.catalog("New model")[0]
+        self.assertEqual(
+            (model["kind"], model["tags"], model["runtimes"]),
+            ("tts", ["test"], ["Tool"]),
+        )
+        self.assertEqual(self.browser("upload", blob, cookie)[0], 409)
+        for paths in (
+            [".hidden"],
+            ["../file"],
+            ["sub/.tmp/file"],
+            ["duplicate", "duplicate"],
+            ["foo.part"],
+        ):
+            self.assertEqual(
+                self.browser("upload", frame("New", paths), cookie)[0], 400
+            )
+        self.assertEqual(
+            self.browser("upload", frame("New", ["file"])[:-1], cookie)[0], 400
+        )
+        self.assertFalse((server.ROOT / "New").exists())
+
+    def test_interrupted_upload(self):
+        import io
+
+        manifest = json.dumps(
+            {"id": "Partial", "files": [{"name": "test.bin", "size": 10}]}
+        ).encode()
+        body = f"{len(manifest):08d}".encode() + manifest + b"short"
+        with self.assertRaises(ValueError):
+            server.receive_upload(io.BytesIO(body), len(body) + 5)
+        self.assertFalse((server.ROOT / "Partial").exists())
+        self.assertEqual(list(server.ROOT.glob(".localface-import-*")), [])

@@ -18,9 +18,18 @@ The container runs as UID 99 and GID 100. Give this account write access to the 
 
 **Access model** — Anyone who can reach the HTTP port can list and download files. Imports and edits require the admin key. HTTP is unencrypted, including the key in transit. Only allow trusted clients on the network and trusted writers on SMB. Never forward the port to the internet.
 
+## Sign in once
+
+Choose **Sign in** or start adding a model. Enter the admin key from installation. **Remember this browser** is selected by default and lasts 90 days across restarts. On shared devices uncheck it for a session cookie with a one-day server limit. Use **Admin → Sign out** to revoke this browser immediately. If a session ends while editing, sign in again and retry the action without closing the form.
+
+Bookmark one consistent address, including its port. LocalFace uses a host-bound HttpOnly, SameSite=Strict cookie limited to `/api/localface/`, marked Secure when signing in over HTTPS. Browsers share cookies across ports on the same host, so only use trusted services there. Reverse proxies must preserve the original Host and Origin. No admin key is stored in browser storage by the app. A new admin key invalidates old sessions once the container is recreated with the new environment value.
+
+The hidden `.localface-sessions` directory contains signed expiry records for random device tokens. It is excluded from the library and download endpoints. Discarded sessions can leave small stale records. To revoke all browsers and clear them, stop LocalFace, delete only this directory from the model share, then restart. Keep SMB writes limited to trusted users.
+
 ## Fill your library
 
-- **Hugging Face** — Click **Add model**, enter the admin key, enter a public `owner/model` and preview the files. Select only the weights you need or include the tokenizer, config and other files for a full model. Review the total before downloading. The service uses the selected revision and verifies provided LFS checksums.
+- **Upload from device** — Choose **Add model → Upload from device**. Pick multiple files or a folder including subfolders. Review the selection and new folder name, choose metadata or links, then select **Upload to NAS**. Keep the tab open. Progress and cancel controls stay in the form. Canceled or interrupted uploads must start again. Once the server receives all bytes, it can finish publishing even if you disconnect. Existing folders are never merged. For very large transfers or unsupported browsers use SMB.
+- **Hugging Face** — Click **Add model**, enter a public `owner/model` and preview the files. Select only the weights you need or include the tokenizer, config and other files for a full model. Review the total before downloading. The service uses the selected revision and verifies provided LFS checksums.
 - **Direct link** — Choose a public HTTPS file URL, a filename and a new folder name. Include the publisher's SHA-256 if available. Avoid links that require a login.
 - **SMB** — Under **Shares → models**, enable SMB export with **Private** security and give your Unraid user read/write access. Connect via Finder with `smb://NAS-IP/models` or Windows File Explorer with `\\NAS-IP\models`. Copy one directory per model. The visible page checks for updates every 15 seconds. Use a leading dot on the folder until a large transfer finishes, then rename it.
 
@@ -137,7 +146,9 @@ Use these fields as case-insensitive query parameters on `GET /api/models`. Repe
 
 Model records also expose `kind` (language, draft, stt, tts, runtime or other), `runtimes` (a list of folder IDs) and `draft` (one folder ID or an empty string). These optional fields are accepted on import and edit. URL-encode IDs in links.
 
-POST requests take JSON and the `X-Admin-Key` header. The API uses a local folder ID. It does not intercept Hugging Face client requests or support private repositories.
+Administrative API requests use the `X-Admin-Key` header and JSON except for `POST /api/upload`. This streaming route takes a fixed Content-Length with an eight-digit zero-padded ASCII manifest byte count, a UTF-8 JSON manifest, then each file's bytes in order. Supply a new folder `id`, a `files` array of objects containing relative `name` and integer byte `size`, and optional metadata as for import. Limits are 10,000 files and a 1 MiB manifest. The server stages transfers outside visible library entries and publishes the folder after completion. One upload or import runs at a time.
+
+The API uses a local folder ID. It does not intercept Hugging Face client requests or support private repositories.
 
 ## Manage in Unraid
 
