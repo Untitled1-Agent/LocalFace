@@ -28,7 +28,7 @@ docker() {
     if [[ $1 == run ]]; then printf '%s\\n' "$@" > arguments; fi
 }
 curl() { return 0; }
-tar() { echo stub > "$stage/index.html"; echo stub > "$stage/server.py"; echo stub > "$stage/packages.json"; }
+tar() { echo stub > "$stage/index.html"; echo stub > "$stage/server.py"; echo stub > "$stage/packages.json"; echo icon > "$stage/icon.png"; }
 """
             text = Path("install.sh").read_text()
             script = mocks + text.replace("/mnt/user", work + "/mnt/user").replace(
@@ -92,6 +92,9 @@ tar() { echo stub > "$stage/index.html"; echo stub > "$stage/server.py"; echo st
             self.assertEqual(template.read_text(), "custom settings")
 
             # The upgrade path refreshes only application files, never settings.
+            icon = data / "web/icon.png"
+            self.assertEqual(icon.read_text().strip(), "icon")
+            icon.unlink()  # Upgrade from a release without a favicon.
             html = data / "web/index.html"
             html.write_text("before")
             update = """
@@ -108,7 +111,11 @@ sleep() { :; }
             upgrade = script.replace(
                 "# Run from", update.replace("$PWD", work) + "\n# Run from"
             )
-            for fail in ("1", "0"):
+            for fail, previous in (("1", None), ("1", "old"), ("0", None)):
+                if previous:
+                    icon.write_text(previous)
+                elif icon.exists():
+                    icon.unlink()
                 result = subprocess.run(
                     ["bash", "-c", upgrade, "installer", "--update"],
                     cwd=root,
@@ -117,6 +124,10 @@ sleep() { :; }
                     timeout=10,
                 )
                 self.assertEqual(result.returncode, int(fail))
+                self.assertEqual(
+                    icon.read_text().strip() if icon.exists() else None,
+                    previous if fail == "1" else "icon",
+                )
                 self.assertEqual(
                     html.read_text().strip(), "before" if fail == "1" else "stub"
                 )

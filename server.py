@@ -1307,6 +1307,10 @@ class Handler(BaseHTTPRequestHandler):
                 Path(__file__).with_name("index.html").read_bytes(),
                 kind="text/html; charset=utf-8",
             )
+        if u.path in ("/icon.png", "/favicon.ico"):
+            return self.send(
+                Path(__file__).with_name("icon.png").read_bytes(), kind="image/png"
+            )
         if u.path == "/api/packages":
             return self.send(PACKAGES)
         if u.path.startswith("/sha256/"):

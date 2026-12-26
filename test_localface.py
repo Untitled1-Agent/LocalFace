@@ -68,6 +68,27 @@ class Library(unittest.TestCase):
             self.get(item["files"][0]["url"], {"Range": "bytes=-2"}), (206, b"\x00\x00")
         )
 
+    def test_favicon(self):
+        html = self.get("/")[1]
+        self.assertIn(b'rel="icon"', html)
+        self.assertIn(b'href="/icon.png"', html)
+        icon = Path("icon.png").read_bytes()
+        for url in ("/icon.png", "/favicon.ico"):
+            self.assertEqual(self.get(url), (200, icon))
+            c = http.client.HTTPConnection(*self.httpd.server_address, timeout=5)
+            try:
+                c.request("HEAD", url)
+                response = c.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.getheader("Content-Type"), "image/png")
+                self.assertEqual(response.getheader("Content-Length"), str(len(icon)))
+                self.assertIn(
+                    "default-src 'self'", response.getheader("Content-Security-Policy")
+                )
+                self.assertEqual(response.read(), b"")
+            finally:
+                c.close()
+
     def test_ranges(self):
         url = "/files/Sample/weights.gguf"
         self.assertEqual(self.get(url), (200, b"0123456789"))

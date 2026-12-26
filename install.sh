@@ -24,7 +24,7 @@ if [[ ${1:-} == --update ]]; then
   stage=$(mktemp -d)
   trap 'rm -rf -- "$stage"' EXIT
   fetch_app
-  files=(server.py packages.json index.html)
+  files=(server.py packages.json icon.png index.html)
   for file in "${files[@]}"; do [[ -s "$stage/$file" ]]; done
   docker exec localface python -c 'import json,urllib.request; assert json.load(urllib.request.urlopen("http://127.0.0.1:8090/api/status",timeout=10))["state"] in ("idle","complete","error")' || {
     echo 'LocalFace must be running with no active imports. Nothing changed.'; exit 1;
@@ -38,7 +38,12 @@ if [[ ${1:-} == --update ]]; then
     trap - ERR
     echo 'Update failed. Restoring application files.'
     for file in "${files[@]}"; do
-      if [[ -f "$backup/$file" ]]; then cp -p "$backup/$file" "$mount/"; fi
+      if [[ -f "$backup/$file" ]]; then
+        cp -p "$backup/$file" "$mount/"
+      elif [[ -f "$mount/$file" ]]; then
+        # Older installs may not have shipped this file.
+        mv "$mount/$file" "$stage/new-$file"
+      fi
     done
     docker restart localface
     exit 1
@@ -83,7 +88,7 @@ fetch_app
 docker pull "$image"
 mkdir -p "$app/web"
 chmod 755 "$app/web"
-install -m 644 "$stage/server.py" "$stage/index.html" "$stage/packages.json" "$app/web/"
+install -m 644 "$stage/server.py" "$stage/index.html" "$stage/packages.json" "$stage/icon.png" "$app/web/"
 if [[ ! -s "$app/admin.env" ]]; then
   key=$(openssl rand -hex 20)
   printf 'ADMIN_KEY=%s\n' "$key" > "$app/admin.env"
