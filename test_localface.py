@@ -265,6 +265,148 @@ class Library(unittest.TestCase):
         self.assertEqual(meta["license"], "Custom Research License")
         self.assertEqual(meta["openness"], "unknown")
 
+    def test_civi_filters(self):
+        for raw in [
+            "https://civitai.com/models/3?token=sample",
+            "https://user@civitai.com/models/3",
+            "http://civitai.com/models/1",
+            "https://example.org/models/2",
+            "https://civitai.com/models/1?fileId=3&fileId=4",
+            "https://civitai.com/models/1?modelVersionId=0",
+        ]:
+            with self.assertRaises(ValueError):
+                server.civi_source(raw)
+        header = {"X-Admin-Key": server.KEY}
+        self.assertEqual(
+            self.get("/api/preview", data={"civitai": server.CIVI + "/models/1"})[0],
+            403,
+        )
+        self.assertEqual(
+            self.get(
+                "/api/import",
+                header,
+                dict(
+                    id="Test",
+                    url=server.CIVI + "/api/download/models/4",
+                    filename="test.bin",
+                ),
+            )[0],
+            400,
+        )
+        with patch.object(
+            server, "upstream", side_effect=ValueError(server.CIVI_ACCESS)
+        ):
+            status, body = self.get(
+                "/api/preview", header, dict(civitai=server.CIVI + "/models/1")
+            )
+            self.assertEqual(status, 400)
+            self.assertIn(b"public download access", body)
+
+    def test_civitai(self):
+        import hashlib
+
+        version = dict(
+            id=42,
+            modelId=1,
+            status="Published",
+            name="One",
+            trainedWords=["summer sky"],
+            baseModel="Wan 2.2",
+            files=[],
+        )
+        for i, size in ((20, "full"), (21, "pruned")):
+            version["files"].append(
+                dict(
+                    id=i,
+                    type="Model",
+                    name=f"model-{i}.safetensors",
+                    metadata=dict(format="SafeTensor", size=size, fp="fp16"),
+                    sizeKB=3 / 1024,
+                    hashes={"SHA256": hashlib.sha256(b"abc").hexdigest().upper()},
+                    downloadUrl="https://example.org/untrusted",
+                )
+            )
+        model = dict(
+            id=1,
+            type="Checkpoint",
+            name="Sky",
+            availability="Public",
+            tags=["landscape"],
+            creator=dict(username="Artist"),
+            allowDerivatives=False,
+            modelVersions=[dict(id=42, availability="Public")],
+            description="<h1>untrusted</h1>",
+        )
+
+        def metadata(endpoint):
+            self.assertIn(endpoint, ["model-versions/42", "models/1"])
+            return model if endpoint == "models/1" else version
+
+        page = server.CIVI + "/models/1/sky?modelVersionId=42"
+        with (
+            patch.object(server, "civi_api", side_effect=metadata),
+            patch.object(server, "upstream") as request,
+        ):
+            self.assertEqual(len(server.civi_lookup(page)["files"]), 2)
+            result = server.civi_lookup(
+                server.CIVI
+                + "/api/download/models/42?type=Model&format=SafeTensor&size=pruned&fp=fp16"
+            )
+            self.assertEqual(result["kind"], "video")
+            self.assertEqual([f["id"] for f in result["files"]], [21])
+            self.assertEqual(result["files"][0]["size"], 3)
+            self.assertNotIn("untrusted", json.dumps(result))
+            with self.assertRaisesRegex(ValueError, "matching"):
+                server.civi_lookup(page + "&fileId=9")
+            with patch.dict(version, paidAccess=True):
+                with self.assertRaisesRegex(ValueError, "public"):
+                    server.civi_lookup(page)
+            with patch.dict(model, modelVersions=[dict(id=3, availability="Public")]):
+                with self.assertRaisesRegex(ValueError, "version"):
+                    server.civi_lookup(page)
+            model["type"] = "LORA"
+            page += "&fileId=21"
+            info = server.civi_lookup(page)
+            self.assertEqual(info["kind"], "adapter")
+            data = dict(id="New", civitai=page, revision=info["revision"], fileId=21)
+            with patch.dict(version, trainedWords=["new"]):
+                self.assertTrue(server.LOCK.acquire(False))
+                server.download(data)
+                self.assertIn("changed", server.TASK["message"])
+            self.assertTrue(server.LOCK.acquire(False))
+            server.download(dict(data, fileId=20))
+            self.assertEqual(server.TASK["state"], "error")
+            request.assert_not_called()
+            response = request.return_value.__enter__.return_value
+            response.getheader.side_effect = lambda k, *args: {
+                "Content-Type": "application/octet-stream",
+                "Content-Length": "3",
+            }.get(k)
+            response.read.side_effect = [b"bad", b"", b"abc", b""]
+            self.assertTrue(server.LOCK.acquire(False))
+            server.download(data)
+            self.assertIn("Checksum", server.TASK["message"])
+            self.assertEqual(list(server.ROOT.iterdir()), [self.model])
+            self.assertTrue(server.LOCK.acquire(False))
+            server.download(data)
+            request.assert_called_with(
+                server.CIVI + "/api/download/models/42?fileId=21"
+            )
+            self.assertEqual(server.TASK["state"], "complete")
+            self.get(
+                "/api/edit", {"X-Admin-Key": server.KEY}, dict(id="New", title="Edited")
+            )
+            item = server.catalog("summer sky artist")[0]
+            self.assertEqual(item["kind"], "adapter")
+            self.assertEqual(item["civitai"]["fileId"], 21)
+            self.assertFalse(item["civitai"]["allowDerivatives"])
+            self.assertEqual(
+                item["civitai"]["url"], server.CIVI + "/models/1?modelVersionId=42"
+            )
+            self.assertEqual(item["license"], "")
+            self.assertIn("landscape", item["tags"])
+            self.assertTrue(item["hub"]["id"].startswith("localface/"))
+
     def test_generation_models(self):
         for task, kind in server.MEDIA_TASKS.items():
             meta = server.hub_info(

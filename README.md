@@ -36,7 +36,7 @@ The weight budget sets aside 4 GiB for system RAM or unified memory, or 1 GiB fo
 
 ## Fill your library
 
-Choose **Add model** and paste a public Hugging Face model URL, `owner/model`, or a direct HTTPS file link. Review the folder, selected files and size, then choose **Download to NAS**. Pasting only requests repository metadata. For a direct link, LocalFace checks the file size during the download. The source menu also offers device uploads, packages and SMB instructions.
+Choose **Add model** and paste a public Civitai or Hugging Face model URL, `owner/model`, or a direct HTTPS file link. Review the folder, selected files and size, then choose **Download to NAS**. Pasting only requests repository metadata. For a direct link, LocalFace checks the file size during the download. The source menu also offers device uploads, packages and SMB instructions.
 
 - **Hugging Face** — Model pages and `tree/main` folders suggest a version or let you choose one. Paste a `blob/main` or `resolve/main` link for a particular file. A numbered GGUF shard selects the matching set. Other branches and commit URLs are rejected. LocalFace checks that main still matches the preview before importing and verifies published LFS checksums.
 - **Expert mode** — Review or change individual files, destination, type, metadata and runtime links. GGUF defaults to the chosen weights. For vision, add the matching projector here. For repository imports of other formats, check the suggested configuration and tokenizer files. A matching local llama.cpp runtime for GGUF or oMLX for MLX Community safetensors is suggested when unique. Test runtime compatibility on the intended device.
@@ -58,6 +58,14 @@ Expand an entry to see its capabilities and tags. Click a chip to filter the lib
 Hugging Face imports save suggestions from the task, tags and model card. For older repository imports, use **Suggest from Hugging Face** to request current public information and review it before saving. LocalFace skips previously saved fields, including explicitly cleared ones. Ordinary browsing stays offline. An uploader may only have converted someone else's model, so producer is left blank when unclear.
 
 License and openness are independent. Use an SPDX identifier or the exact custom license name. Public availability alone does not establish an open-source release. Check the original terms for your revision before use. The Piper voice presets leave license unknown because a dataset license alone does not establish the terms of a voice model.
+
+## Civitai
+
+Paste a public `https://civitai.com/models/123/name` page with an optional `?modelVersionId=456`, a `/model-versions/456` link or an `/api/download/models/456?fileId=789` link. Without a version, the preview starts with the first public version listed by Civitai. Change it in the version selector. With multiple matching weight files, select one. The download link filters `type=Model`, `format`, `size` and `fp` are respected. LocalFace checks that the preview is current before downloading and verifies the selected file's size and SHA-256. Only public model files with both values are supported. Login, paid access, tokens and gated downloads are unsupported. Never paste credentials.
+
+The source link, creator, resource type, base model, version, file ID, digest, trigger words and available usage flags stay with the model through edits. Tags and triggers are searchable. LocalFace skips remote images and descriptions. A usage flag does not establish a license. Check the creator's current terms and the base model's license before reuse. Civitai adapters require a compatible base model. Checkpoints default to image generation unless a known video family is recognized. Review the type, inputs and runtime suggestions in Expert mode. LocalFace does not execute downloaded files.
+
+For API imports, send authenticated `POST /api/preview` with `{"civitai":"https://civitai.com/models/123"}`. Review `versions`, `civitai` and `files`. To change versions, preview the link again with `modelVersionId`. Send `POST /api/import` with a new folder `id`, the same `civitai` link, the preview's `revision` and one numeric `fileId` from `files[].id`. Track `/api/status` as for other imports. Use the local Hub ID when downloading these models from the NAS.
 
 ## Image and video generation
 

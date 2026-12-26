@@ -401,6 +401,8 @@ def search_text(item):
         values.append("fully open source")
     for k in ("id", "title", "description", "repo", "revision", *FIELDS):
         values.extend(item[k] if isinstance(item[k], list) else [item[k]])
+    if item.get("civitai"):
+        values.extend(str(v) for v in item["civitai"].values())
     values.extend(f["name"] for f in item["files"])
     return " ".join(values).casefold()
 
@@ -637,6 +639,11 @@ def catalog(query, filters=None):
                 for k in ("title", "description", "repo", "revision")
             },
         )
+        if isinstance(meta.get("civitai"), dict):
+            try:
+                item["civitai"] = civi_meta(meta["civitai"])
+            except (TypeError, KeyError, ValueError):
+                pass
         item.update(offline_info(item))
         if item["kind"] in ("image", "video") and isinstance(meta.get("tags"), list):
             task = next(
@@ -680,7 +687,252 @@ def checksum(path, signature):
         return sha.hexdigest()
 
 
+CIVI = "https://civitai.com"
+CIVI_ACCESS = "Civitai requires public download access. Check the version and permissions. Do not paste credentials."
+CIVI_LINK = "Paste a public Civitai model, version or download link without tokens or extra parameters."
+
+
+def public_id(value):
+    if type(value) is not int or not 0 < value < 2**53:
+        raise ValueError("Invalid Civitai identifier")
+    return value
+
+
+def civi_source(raw):
+    if (
+        not isinstance(raw, str)
+        or len(raw) > 2048
+        or not re.fullmatch(r"https://(?:www\.)?civitai\.com/[^#\\\s]+", raw)
+    ):
+        raise ValueError(CIVI_LINK)
+    u = urlsplit(raw)
+    model = re.fullmatch(r"/models/([1-9]\d*)(?:/[^/]+)?/?", u.path)
+    version = re.fullmatch(
+        r"/(?:api/download/models|(?:api/v1/)?model-versions)/([1-9]\d*)/?", u.path
+    )
+    if not (model or version):
+        raise ValueError(CIVI_LINK)
+    args = parse_qs(u.query, keep_blank_values=True, max_num_fields=8)
+    allowed = {"type", "format", "size", "fp", "fileId"}
+    if model:
+        allowed.add("modelVersionId")
+    if any(
+        k not in allowed
+        or len(v) != 1
+        or not re.fullmatch(r"[a-zA-Z0-9._ -]{1,48}", v[0])
+        for k, v in args.items()
+    ):
+        raise ValueError(CIVI_LINK)
+    params = {k: v[0] for k, v in args.items()}
+    for key in ("modelVersionId", "fileId"):
+        if key in params:
+            if not params[key].isdigit():
+                raise ValueError(CIVI_LINK)
+            params[key] = public_id(int(params[key]))
+    return (
+        public_id(int(model[1])) if model else None,
+        public_id(int(version[1])) if version else params.pop("modelVersionId", None),
+        params,
+    )
+
+
+def civi_api(endpoint):
+    try:
+        with upstream(CIVI + "/api/v1/" + endpoint) as response:
+            result = json.loads(response.read(16 * 1024**2))
+        if not isinstance(result, dict) or not result.get("id"):
+            raise ValueError()
+        return result
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        if str(exc) == CIVI_ACCESS:
+            raise
+        raise ValueError(
+            "Civitai model or version unavailable. Check the public link, access and network connection."
+        ) from None
+
+
+def civi_text(value, limit=120):
+    if not isinstance(value, str) or "<" in value or ">" in value or "://" in value:
+        return ""
+    return "".join(c for c in value if c.isprintable()).strip()[:limit]
+
+
+def civi_list(values):
+    if not isinstance(values, list):
+        return []
+    return [word for item in values[:64] if (word := civi_text(item, 160))]
+
+
+def civi_meta(record):
+    # Rebuild an allowlisted record when reading untrusted SMB sidecars too.
+    model = public_id(record["modelId"])
+    version = public_id(record["versionId"])
+    result = dict(
+        modelId=model,
+        versionId=version,
+        url=f"{CIVI}/models/{model}?modelVersionId={version}",
+        trainedWords=civi_list(record.get("trainedWords")),
+    )
+    for key in ("name", "creator", "version", "baseModel", "type", "license"):
+        result[key] = civi_text(record.get(key))
+    for key in ("allowNoCredit", "allowDerivatives", "allowDifferentLicense"):
+        if isinstance(record.get(key), bool):
+            result[key] = record[key]
+    if isinstance(record.get("allowCommercialUse"), list):
+        result["allowCommercialUse"] = civi_list(record["allowCommercialUse"])
+    if "fileId" in record:
+        result.update(
+            fileId=public_id(record["fileId"]),
+            filename=civi_text(record.get("filename"), 255),
+        )
+        if re.fullmatch("[a-f0-9]{64}", str(record.get("sha256"))):
+            result["sha256"] = record["sha256"]
+    return result
+
+
+def civi_lookup(raw):
+    model_id, version_id, params = civi_source(raw)
+    version = civi_api(f"model-versions/{version_id}") if version_id else None
+    if not model_id:
+        model_id = public_id(version["modelId"])
+    model = civi_api(f"models/{model_id}")
+    if model.get("id") != model_id or model.get("availability") != "Public":
+        raise ValueError(CIVI_ACCESS)
+    versions = [
+        dict(
+            id=public_id(v["id"]),
+            name=civi_text(v.get("name")) or str(v["id"]),
+            baseModel=civi_text(v.get("baseModel")),
+        )
+        for v in model["modelVersions"]
+        if v.get("availability") == "Public"
+    ]
+    if not versions:
+        raise ValueError(CIVI_ACCESS)
+    if not version_id:
+        version_id = versions[0]["id"]
+        version = civi_api(f"model-versions/{version_id}")
+    if (
+        version_id not in {v["id"] for v in versions}
+        or version.get("id") != version_id
+        or version.get("modelId") != model_id
+    ):
+        raise ValueError(
+            "Civitai version is unavailable for this model. Check the link."
+        )
+    if (
+        version.get("status") != "Published"
+        or version.get("availability", "Public") != "Public"
+        or version.get("paidAccess")
+        or version.get("usageControl") not in (None, "Download")
+    ):
+        raise ValueError(CIVI_ACCESS)
+    files = []
+    for f in version["files"]:
+        if f.get("type") != "Model":
+            continue
+        file_id = public_id(f["id"])
+        fields = {**(f.get("metadata") or {}), "fileId": file_id, "type": f["type"]}
+        if any(
+            str(fields.get(key) or "").casefold() != str(val).casefold()
+            for key, val in params.items()
+        ):
+            continue
+        name = f["name"]
+        if (
+            not isinstance(name, str)
+            or "/" in name
+            or not name
+            or civi_text(name, 255) != name
+        ):
+            continue
+        safe(name)
+        digest = (f.get("hashes") or {}).get("SHA256")
+        size = f.get("sizeKB")
+        if (
+            not isinstance(digest, str)
+            or not re.fullmatch("[A-Fa-f0-9]{64}", digest)
+            or type(size) not in (float, int)
+            or not 0 < size < 2**43
+        ):
+            continue
+        if any(
+            str(f.get(k, "")).lower() in ("danger", "infected", "malicious", "error")
+            for k in ("pickleScanResult", "virusScanResult")
+        ):
+            continue
+        files.append(
+            dict(
+                id=file_id,
+                name=name,
+                size=round(size * 1024),
+                sha256=digest.lower(),
+                format=civi_text(fields.get("format")),
+                fp=civi_text(fields.get("fp")),
+                variant=civi_text(fields.get("size")),
+            )
+        )
+    if not files or len(files) != len({f["id"] for f in files}):
+        raise ValueError(
+            "No matching Civitai model file with a public size and SHA-256. Check the file or version."
+        )
+    provenance = civi_meta(
+        {
+            **model,
+            "modelId": model_id,
+            "versionId": version_id,
+            "version": version.get("name"),
+            "creator": (model.get("creator") or {}).get("username"),
+            "baseModel": version.get("baseModel"),
+            "trainedWords": version.get("trainedWords"),
+            "license": version.get("license") or model.get("license"),
+        }
+    )
+    resource = provenance["type"].lower()
+    base = provenance["baseModel"].lower()
+    adapter = resource in ADAPTER_TAGS or resource in (
+        "hypernetwork",
+        "textualinversion",
+        "poses",
+        "vae",
+        "embedding",
+    )
+    video = bool(
+        re.match(
+            r"^(wan|hunyuan video|hunyuanvideo|ltxv?|cogvideo|mochi|stable video|svd|animatediff|hunyuan-video)(?:[\s.0-9-]|$)",
+            base,
+        )
+    )
+    kind = (
+        "adapter"
+        if adapter
+        else ("video" if video else "image")
+        if resource == "checkpoint"
+        else "other"
+    )
+    tags = [
+        "Civitai",
+        provenance["type"],
+        provenance["baseModel"],
+        *civi_list(model.get("tags")),
+    ]
+    metadata = dict(
+        tags=field(
+            "tags",
+            [tag for tag in tags if tag and len(tag) <= 80 and "," not in tag][:32],
+        )
+    )
+    if provenance["license"]:
+        metadata["license"] = provenance["license"]
+    if kind in ("image", "video"):
+        metadata.update(inputs=["text"], outputs=[kind])
+    result = dict(civitai=provenance, kind=kind, files=files, metadata=metadata)
+    revision = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
+    return dict(**result, revision=revision, versions=versions)
+
+
 def upstream(url):
+    civitai = url.startswith(CIVI + "/")
     # Connect to the checked public address, retaining TLS hostname verification.
     for _ in range(8):
         u = urlsplit(url)
@@ -692,6 +944,12 @@ def upstream(url):
             or u.port not in (443, None)
         ):
             raise ValueError("Use a public HTTPS link on port 443")
+        if (
+            civitai
+            and u.hostname.endswith("civitai.com")
+            and u.path.startswith(("/login", "/auth", "/api/auth"))
+        ):
+            raise ValueError(CIVI_ACCESS)
         addr = socket.getaddrinfo(u.hostname, 443, type=socket.SOCK_STREAM)
         ips = [ipaddress.ip_address(a[4][0]) for a in addr]
         if not all(i.is_global and not i.is_multicast for i in ips):
@@ -710,6 +968,9 @@ def upstream(url):
         res = conn.getresponse()
         if res.status == 200:
             return res
+        if civitai and res.status in (401, 402, 403, 451):
+            res.close()
+            raise ValueError(CIVI_ACCESS)
         location = res.getheader("Location")
         res.close()
         if res.status not in (301, 302, 303, 307, 308) or not location:
@@ -819,7 +1080,35 @@ def download(data):
     try:
         folder = safe(data["id"])
         repo = data.get("repo", "")
-        if repo:
+        provenance = {}
+        if "civitai" in data:
+            info = civi_lookup(data["civitai"])
+            if info["revision"] != data["revision"]:
+                raise ValueError(
+                    "Civitai version or file changed. Paste the link again."
+                )
+            file_id = public_id(data["fileId"])
+            file = next((f for f in info["files"] if f["id"] == file_id), None)
+            if not file:
+                raise ValueError(
+                    "The chosen Civitai file isn't available for this version."
+                )
+            source = info["civitai"]
+            provenance = dict(
+                civitai=dict(
+                    **source,
+                    fileId=file_id,
+                    filename=file["name"],
+                    sha256=file["sha256"],
+                )
+            )
+            files = [
+                dict(
+                    **file,
+                    url=f"{CIVI}/api/download/models/{source['versionId']}?fileId={file_id}",
+                )
+            ]
+        elif repo:
             info = lookup(repo)
             if info["revision"] != data["revision"]:
                 raise ValueError("Repository changed. Preview it again.")
@@ -856,6 +1145,10 @@ def download(data):
                 target = stage / f["name"]
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with upstream(f["url"]) as response, ExitStack() as stack:
+                    if provenance and response.getheader(
+                        "Content-Type", ""
+                    ).lower().startswith(("text/", "application/json")):
+                        raise ValueError(CIVI_ACCESS)
                     if response.getheader("Content-Type", "").startswith("text/html"):
                         raise ValueError(
                             "This URL returned a web page. Use a direct file link."
@@ -894,6 +1187,8 @@ def download(data):
                         raise ValueError("Checksum mismatch")
             space.refresh()
             options = settings(data)
+            if provenance:
+                options.setdefault("kind", info["kind"])
             if repo and "kind" not in options:
                 media = generation_kind(info.get("metadata", {}).get("tags"))
                 if media:
@@ -904,8 +1199,9 @@ def download(data):
                     repo=repo,
                     revision=info["revision"] if repo else "",
                     **options,
+                    **provenance,
                     **{
-                        **(info.get("metadata", {}) if repo else {}),
+                        **(info.get("metadata", {}) if repo or provenance else {}),
                         **model_info(data),
                     },
                 ),
@@ -1698,6 +1994,8 @@ class Handler(BaseHTTPRequestHandler):
                 except StorageError as e:
                     return self.send({"error": str(e)}, 507)
             if self.path == "/api/preview":
+                if "civitai" in data:
+                    return self.send(civi_lookup(data["civitai"]))
                 return self.send(lookup(data["repo"]))
             name = data["id"]
             if "/" in name:
@@ -1723,7 +2021,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(
                     {"error": "That folder already exists. Choose another name."}, 409
                 )
-            if data.get("repo"):
+            if "civitai" in data:
+                civi_source(data["civitai"])
+                public_id(data["fileId"])
+                if any(
+                    k in data for k in ("url", "repo", "filename", "files", "sha256")
+                ) or not re.fullmatch("[a-f0-9]{64}", data.get("revision", "")):
+                    raise ValueError(
+                        "Preview the Civitai link and choose a file first."
+                    )
+            elif data.get("repo"):
                 if (
                     not data.get("files")
                     or not isinstance(data["files"], list)
@@ -1732,6 +2039,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Preview the repository and select files first")
             else:
                 safe(data["filename"])
+                host = (urlsplit(data["url"]).hostname or "").rstrip(".")
+                if host == "civitai.com" or host.endswith(".civitai.com"):
+                    raise ValueError(
+                        "Use Paste link for Civitai. Remove all credentials."
+                    )
                 if not data["url"].startswith("https://"):
                     raise ValueError("Use a public HTTPS link")
                 if data.get("sha256") and not re.fullmatch(

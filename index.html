@@ -507,6 +507,18 @@
     #planStatus:empty {
       display: none;
     }
+    .provenance {
+      font-size: 14px;
+      padding: 12px 0;
+      overflow-wrap: anywhere;
+      line-height: 1.55;
+    }
+    #library .provenance {
+      margin: 0 20px;
+    }
+    .provenance small {
+      display: block;
+    }
     #estimate {
       background: #edf6f1;
       color: #15563e;
@@ -1450,12 +1462,17 @@
             aria-describedby="pasteHelp"
           />
           <small id="pasteHelp"
-            >Hugging Face link, owner/model or direct HTTPS file</small
+            >Hugging Face, Civitai, owner/model or direct HTTPS file</small
           >
           <p id="planStatus" role="status"></p>
           <button type="button" id="preview" hidden>Retry</button>
+          <div id="civiRow" hidden>
+            <label for="civiVersion">Civitai version</label
+            ><select id="civiVersion"></select>
+            <div class="provenance" id="civiDetails"></div>
+          </div>
           <div id="variantRow" hidden>
-            <label for="variant">Choose a version</label
+            <label id="variantLabel" for="variant">Choose a version</label
             ><select id="variant"></select>
           </div>
           <div id="estimate" hidden role="status">
@@ -2209,6 +2226,7 @@
         m.kind,
         labels[m.kind],
         ...m.runtimes,
+        ...Object.values(m.civitai || {}),
         m.draft,
         ...m.files.map((f) => f.name),
         ...Object.keys(fields).flatMap((k) => values(m, k)),
@@ -2302,7 +2320,46 @@
       $("facets").hidden = !$("facets").hidden;
       $("filters").setAttribute("aria-expanded", !$("facets").hidden);
     };
+    function provenance(container, meta) {
+      const link = el("a", meta.name || "Civitai model");
+      link.href = meta.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      container.replaceChildren(link);
+      container.append(
+        el(
+          "small",
+          [
+            meta.creator && "By " + meta.creator,
+            meta.type,
+            meta.version,
+            meta.baseModel,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        ),
+      );
+      if (meta.trainedWords.length)
+        container.append(
+          el("small", "Trigger words · " + meta.trainedWords.join(", ")),
+        );
+      if (meta.fileId)
+        container.append(
+          el("small", "Civitai file " + meta.fileId + " · " + meta.filename),
+        );
+      container.append(
+        el(
+          "small",
+          meta.license || "Check the creator’s terms on Civitai before use.",
+        ),
+      );
+    }
     function detailsFor(m, d) {
+      if (m.civitai) {
+        const info = el("div", "", "provenance");
+        provenance(info, m.civitai);
+        d.append(info);
+      }
       const grid = el("div", "", "attributes");
       for (const k of Object.keys(fields)) {
         const list = values(m, k);
@@ -3048,7 +3105,38 @@
           bad();
         }
         if (url.username || url.password || /[\\\x00-\x1f]/.test(input)) bad();
-        const host = url.hostname.toLowerCase();
+        const host = url.hostname.toLowerCase().replace(/\.$/, "");
+        if (host === "civitai.com" || host.endsWith(".civitai.com")) {
+          const error = () => {
+            throw Error(
+              "Paste a public Civitai model, version or download link without tokens or extra parameters.",
+            );
+          };
+          if (
+            !["www.civitai.com", "civitai.com"].includes(host) ||
+            url.port ||
+            !/^\/(models\/[1-9]\d*(?:\/[^/]+)?|(?:api\/download\/models|(?:api\/v1\/)?model-versions)\/[1-9]\d*)\/?$/.test(
+              url.pathname,
+            )
+          )
+            error();
+          for (const [key, value] of url.searchParams) {
+            if (
+              ![
+                "modelVersionId",
+                "fileId",
+                "format",
+                "size",
+                "fp",
+                "type",
+              ].includes(key) ||
+              url.searchParams.getAll(key).length !== 1 ||
+              !/^[a-zA-Z0-9._ -]{1,48}$/.test(value)
+            )
+              error();
+          }
+          return { civitai: "https://civitai.com" + url.pathname + url.search };
+        }
         if (
           ![
             "hf.co",
@@ -3372,7 +3460,11 @@
         (names.length > 2 ? " + " + (names.length - 2) + " more" : "");
       const linked = options().runtimes;
       $("linked").textContent =
-        (direct ? "Direct HTTPS" : "Hugging Face") +
+        (direct
+          ? "Direct HTTPS"
+          : preview?.civitai
+            ? "Civitai"
+            : "Hugging Face") +
         (["image", "video", "adapter"].includes(val("kind"))
           ? " · " + labels[val("kind")]
           : "") +
@@ -3444,6 +3536,7 @@
       autoLinks = true;
       plans = [];
       $("selection").hidden =
+        $("civiRow").hidden =
         $("variantRow").hidden =
         $("estimate").hidden =
         $("preview").hidden =
@@ -3459,6 +3552,17 @@
       prepareCard(null);
       setTask();
     }
+    $("civiVersion").onchange = () => {
+      if (!preview?.civitai) return;
+      $("repo").value =
+        "https://civitai.com/models/" +
+        preview.civitai.modelId +
+        "?modelVersionId=" +
+        val("civiVersion");
+      resetQuick();
+      updateEstimate();
+      planLink();
+    };
     async function planLink() {
       clearTimeout(timer);
       if (!quick() || !val("repo")) return;
@@ -3490,14 +3594,34 @@
           } else inferLinks([source.filename]);
           return;
         }
-        $("planStatus").textContent = "Checking Hugging Face…";
-        const response = await api("preview", { repo: source.repo });
+        $("planStatus").textContent = source.civitai
+          ? "Checking Civitai…"
+          : "Checking Hugging Face…";
+        const response = await api(
+          "preview",
+          source.civitai ? { civitai: source.civitai } : { repo: source.repo },
+        );
         if (!current()) return;
         sourcePlan = source;
         preview = response;
         $("planStatus").textContent = "";
         const tags = preview.metadata?.tags || [];
-        const generated = mediaKind(tags, preview.files);
+        const civ = preview.civitai;
+        if (civ) {
+          $("civiRow").hidden = false;
+          $("civiVersion").replaceChildren(
+            ...preview.versions.map(
+              (v) =>
+                new Option(
+                  [v.name, v.baseModel, "#" + v.id].filter(Boolean).join(" · "),
+                  v.id,
+                ),
+            ),
+          );
+          $("civiVersion").value = civ.versionId;
+          provenance($("civiDetails"), civ);
+        }
+        const generated = civ ? preview.kind : mediaKind(tags, preview.files);
         if (autoLinks && val("kind") !== "runtime") {
           if (generated) $("kind").value = generated;
           else if (source.repo.endsWith("-DFlash2")) $("kind").value = "draft";
@@ -3521,10 +3645,12 @@
         setTask();
         if (!val("folder"))
           $("folder").value = suggestedFolder(
-            source.repo.split("/")[1],
+            civ
+              ? (civ.name || "Civitai").slice(0, 50) + "-" + civ.versionId
+              : source.repo.split("/")[1],
             models,
           );
-        $("selection").hidden = false;
+        $("selection").hidden = !!civ;
         $("choices").replaceChildren();
         preview.files.forEach((f, i) => {
           const l = el("label", ""),
@@ -3539,10 +3665,28 @@
           $("choices").append(l);
         });
         count();
-        plans = importChoices(source, preview.files);
+        plans = civ
+          ? preview.files.map((file) => ({
+              label: [
+                file.name,
+                file.format,
+                file.fp,
+                file.variant,
+                "#" + file.id,
+              ]
+                .filter(Boolean)
+                .join(" · "),
+              files: [file],
+            }))
+          : importChoices(source, preview.files);
         if (!plans.length)
           throw Error("No complete model found. Choose files in Expert mode.");
-        $("variant").replaceChildren(new Option("Select a version…", ""));
+        $("variantLabel").textContent = civ
+          ? "Choose a file"
+          : "Choose a version";
+        $("variant").replaceChildren(
+          new Option(civ ? "Select a file…" : "Select a version…", ""),
+        );
         plans.forEach((plan, i) => {
           const total = plan.files.reduce((sum, f) => sum + (f.size || 0), 0);
           $("variant").add(
@@ -3662,14 +3806,27 @@
               checked().some((f, i) => f !== selected[i])
             )
               throw Error("Selection changed. Review your files and retry.");
-            Object.assign(data, {
-              repo: preview.repo,
-              revision: preview.revision,
-              files: checked().map((f) => f.name),
-            });
+            if (preview.civitai) {
+              if (selected.length !== 1)
+                throw Error("Choose one Civitai file.");
+              Object.assign(data, {
+                civitai: sourcePlan.civitai,
+                revision: preview.revision,
+                fileId: selected[0].id,
+              });
+            } else
+              Object.assign(data, {
+                repo: preview.repo,
+                revision: preview.revision,
+                files: checked().map((f) => f.name),
+              });
           } else {
             if (!val("url") || !val("filename"))
               throw Error("Enter a URL and filename");
+            if (/(^|\.)civitai\.com\.?$/i.test(new URL(val("url")).hostname))
+              throw Error(
+                "Use Paste link for public Civitai links without credentials.",
+              );
             Object.assign(data, {
               url: val("url"),
               filename: val("filename"),

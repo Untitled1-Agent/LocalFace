@@ -113,3 +113,22 @@ assert.equal(mediaKind(["image-text-to-text", "text-to-image"], []), "");
 assert.equal(mediaKind(["image-to-video", "diffusers"], components), "video");
 assert.equal(mediaKind(["text-to-image", "lora"], []), "adapter");
 assert.equal(mediaKind(["text-to-image"], components), "image");
+
+for (const path of [
+  "models/123/name?modelVersionId=8",
+  "api/download/models/8?fileId=7",
+  "model-versions/8",
+  "api/v1/model-versions/8",
+  "api/download/models/8?type=Model&format=SafeTensor&size=full&fp=fp16",
+]) {
+  const url = "https://civitai.com/" + path;
+  assert.deepEqual(modelSource(url), { civitai: url });
+}
+for (const path of [
+  "models/123?token=secret",
+  "models/8?fileId=1&fileId=2",
+  "models/8?key=test",
+  "unknown/8",
+]) {
+  assert.throws(() => modelSource("https://civitai.com/" + path), /tokens/);
+}
