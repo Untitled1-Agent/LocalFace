@@ -33,6 +33,8 @@ The hidden `.localface-sessions` directory contains signed expiry records for ra
 - **Direct link** — Choose a public HTTPS file URL, a filename and a new folder name. Include the publisher's SHA-256 if available. Avoid links that require a login.
 - **SMB** — Under **Shares → models**, enable SMB export with **Private** security and give your Unraid user read/write access. Connect via Finder with `smb://NAS-IP/models` or Windows File Explorer with `\\NAS-IP\models`. Copy one directory per model. The visible page checks for updates every 15 seconds. Use a leading dot on the folder until a large transfer finishes, then rename it.
 
+**Free space** — LocalFace checks the models share for the selected files plus 64 MiB of headroom before uploading or downloading. For direct links and missing file sizes it checks the response length when available, otherwise each incoming chunk. It checks again during long transfers and before publishing. Failed transfers discard the staged files. This is a check, not a reservation. Unraid can report enough space across the share while a single disk or pool fills up. Check the share’s allocation rules and minimum free space, and ensure the largest file fits on its destination disk. Files copied directly over SMB bypass these checks.
+
 LocalFace skips hidden paths, symlinks, and files ending in `.part`, `.tmp` or `.crdownload`. Reserve `.localface.json` for descriptions and the `.localface-import-*` namespace for temporary imports. Interrupted imports are discarded on restart. One import runs at a time. Choose a new folder for each version to avoid overwriting existing models. Manage deletion through SMB.
 
 ## Find and describe models
@@ -145,6 +147,8 @@ Metadata fields on model records are optional on import and edit. Omitted values
 Use these fields as case-insensitive query parameters on `GET /api/models`. Repeat a key for alternatives. For example, `/api/models?inputs=image&inputs=video&outputs=text&tags=research` finds research models that accept image or video and produce text.
 
 Model records also expose `kind` (language, draft, stt, tts, runtime or other), `runtimes` (a list of folder IDs) and `draft` (one folder ID or an empty string). These optional fields are accepted on import and edit. URL-encode IDs in links.
+
+To preflight a transfer, send authenticated `POST /api/space` with `{"bytes":123456}`. Success returns `needed` (including headroom) and `available` in bytes. Storage shortages and unavailable capacity return HTTP 507 here and on uploads. Asynchronous import failures appear under `/api/status`. Server checks apply even if the client skips preflight.
 
 Administrative API requests use the `X-Admin-Key` header and JSON except for `POST /api/upload`. This streaming route takes a fixed Content-Length with an eight-digit zero-padded ASCII manifest byte count, a UTF-8 JSON manifest, then each file's bytes in order. Supply a new folder `id`, a `files` array of objects containing relative `name` and integer byte `size`, and optional metadata as for import. Limits are 10,000 files and a 1 MiB manifest. The server stages transfers outside visible library entries and publishes the folder after completion. One upload or import runs at a time.
 

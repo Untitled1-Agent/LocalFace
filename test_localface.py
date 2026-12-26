@@ -1,5 +1,6 @@
 """Network-independent tests. All fixture data is synthetic."""
 
+import errno
 import hmac
 import http.client
 import json
@@ -10,6 +11,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlencode
 
@@ -602,6 +604,90 @@ class Library(unittest.TestCase):
             self.browser("upload", frame("New", ["file"])[:-1], cookie)[0], 400
         )
         self.assertFalse((server.ROOT / "New").exists())
+
+    def test_check_space(self):
+        headers = {"X-Admin-Key": server.KEY}
+        with patch.object(server.shutil, "disk_usage") as usage:
+            usage.return_value.free = server.RESERVE + 9
+            self.assertEqual(self.get("/api/space", data={"bytes": 10})[0], 403)
+            status, body = self.get("/api/space", headers, {"bytes": 9})
+            self.assertEqual(status, 200)
+            self.assertEqual(
+                json.loads(body),
+                {"needed": server.RESERVE + 9, "available": server.RESERVE + 9},
+            )
+            self.assertEqual(self.get("/api/space", headers, {"bytes": -1})[0], 400)
+            status, body = self.get("/api/space", headers, {"bytes": 10})
+            self.assertEqual(status, 507)
+            self.assertIn(b"available", body)
+            usage.side_effect = OSError()
+            self.assertEqual(self.get("/api/space", headers, {"bytes": 0})[0], 507)
+            usage.assert_called_with(server.ROOT)
+
+    def test_upload_space(self):
+        manifest = json.dumps(
+            dict(id="New", files=[dict(name=n, size=4) for n in ("one", "two")])
+        ).encode()
+        body = f"{len(manifest):08d}".encode() + manifest + b"abcdefgh"
+        _, header, _ = self.browser("login", {"key": server.KEY})
+        cookie = header.split(";")[0]
+        with (
+            patch.object(server.shutil, "disk_usage") as usage,
+            patch.object(server, "RECHECK", 4),
+        ):
+            usage.return_value.free = server.RESERVE + 7
+            self.assertEqual(self.browser("upload", body, cookie)[0], 507)
+            usage.side_effect = [
+                SimpleNamespace(free=server.RESERVE + 8),
+                SimpleNamespace(free=server.RESERVE + 3),
+            ]
+            self.assertEqual(self.browser("upload", body, cookie)[0], 507)
+            usage.side_effect = None
+            usage.return_value.free = server.RESERVE + 8
+            with patch.object(
+                server, "save_meta", side_effect=OSError(errno.ENOSPC, "full")
+            ):
+                status, _, reply = self.browser("upload", body, cookie)
+                self.assertEqual(status, 507)
+                self.assertIn(b"destination disk", reply)
+            self.assertEqual(
+                set(server.ROOT.iterdir()),
+                {self.model, server.ROOT / server.SESSION_DIR},
+            )
+            self.assertEqual(self.browser("upload", body, cookie)[0], 201)
+
+    def test_download_space(self):
+        def attempt(**kwargs):
+            self.assertTrue(server.LOCK.acquire(False))
+            server.download(dict(id="New", **kwargs))
+            self.assertEqual(server.TASK["state"], "error")
+            self.assertIn("available", server.TASK["message"])
+            self.assertEqual(list(server.ROOT.iterdir()), [self.model])
+
+        info = dict(revision="v", files=[dict(name=n, size=4) for n in ("a", "b")])
+        direct = dict(filename="data", url="https://example.org/file")
+        with (
+            patch.object(server.shutil, "disk_usage") as usage,
+            patch.object(server, "lookup", return_value=info),
+            patch.object(server, "upstream") as request,
+        ):
+            usage.return_value.free = server.RESERVE + 7
+            attempt(repo="example/model", revision="v", files=["a", "b"])
+            request.assert_not_called()
+            response = request.return_value.__enter__.return_value
+            response.getheader.side_effect = lambda k, *args: (
+                "8" if k == "Content-Length" else ""
+            )
+            attempt(**direct)
+            response.read.assert_not_called()
+            response.getheader.side_effect = None
+            response.getheader.return_value = ""
+            response.read.side_effect = [b"1234", b"5678", b""]
+            usage.side_effect = [
+                SimpleNamespace(free=server.RESERVE + n) for n in (7, 7, 7, 3)
+            ]
+            attempt(**direct)
+            self.assertEqual(response.read.call_count, 2)
 
     def test_interrupted_upload(self):
         import io

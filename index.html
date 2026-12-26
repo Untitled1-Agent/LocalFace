@@ -1462,7 +1462,18 @@
     $("cancelUpload").onclick = () => uploadRequest?.abort();
     async function upload(data) {
       if (!uploads.length) throw Error("Choose files or a folder to upload.");
-      if (!(await checkSession())) throw expired();
+      const selection = uploads,
+        stamp = epoch;
+      await api("space", {
+        bytes: selection.reduce((sum, file) => sum + file.size, 0),
+      });
+      if (
+        !$("modal").open ||
+        selection !== uploads ||
+        stamp !== epoch ||
+        $("source").selectedIndex !== 3
+      )
+        throw Error("Selection changed. Review your files and retry.");
       const manifest = new Blob([
         JSON.stringify({
           ...data,
@@ -1511,12 +1522,17 @@
           };
           xhr.onabort = () =>
             reject(Error("Upload canceled. Your selection is ready to retry."));
-          xhr.onerror = () =>
+          xhr.onerror = async () => {
+            // A server-side stop can reset the socket before the browser reads the 507.
+            const status = await api("status").catch(() => null);
             reject(
               Error(
-                "Upload interrupted. Check your connection, folder name and available space.",
+                status?.state === "error"
+                  ? status.message
+                  : "Upload interrupted. Check your connection, folder name and available space.",
               ),
             );
+          };
           xhr.send(body);
         });
       } finally {
@@ -2395,6 +2411,19 @@
           } else if ($("source").selectedIndex === 0) {
             if (!preview || preview.repo !== val("repo") || !checked().length)
               throw Error("Preview and select one or more files");
+            const selected = checked();
+            await api("space", {
+              bytes: selected.reduce((sum, file) => sum + (file.size || 0), 0),
+            });
+            if (
+              !$("modal").open ||
+              $("source").selectedIndex !== 0 ||
+              !preview ||
+              preview.repo !== val("repo") ||
+              selected.length !== checked().length ||
+              checked().some((f, i) => f !== selected[i])
+            )
+              throw Error("Selection changed. Review your files and retry.");
             Object.assign(data, {
               repo: preview.repo,
               revision: preview.revision,
@@ -2430,7 +2459,7 @@
         n.dataset.state = t.state;
         n.textContent =
           t.state === "error"
-            ? "Import failed · " + t.message
+            ? "Transfer failed · " + t.message
             : t.state === "complete"
               ? "Added " + t.file
               : t.state === "downloading"

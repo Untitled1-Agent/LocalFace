@@ -1,5 +1,6 @@
 """LocalFace: a LAN model library. No database or inference runtime."""
 
+import errno
 import functools
 import hashlib
 import hmac
@@ -16,6 +17,7 @@ import ssl
 import threading
 import time
 from collections import Counter
+from contextlib import ExitStack
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -673,6 +675,63 @@ def save_meta(folder, meta):
     tmp.replace(folder / ".localface.json")
 
 
+RESERVE = 64 * 1024**2
+RECHECK = 16 * 1024**2
+
+
+class StorageError(ValueError):
+    pass
+
+
+def check_space(size):
+    if type(size) is not int or not 0 <= size <= 2**63 - 1:
+        raise ValueError("Invalid transfer size")
+    needed = size + RESERVE
+    try:
+        available = shutil.disk_usage(ROOT).free
+    except OSError as exc:
+        raise StorageError(
+            "Cannot check available storage. Check the models share and retry."
+        ) from exc
+    if available < needed:
+        raise StorageError(
+            f"Not enough space. Need {(needed + 1024**2 - 1) // 1024**2:,} MiB including a 64 MiB reserve, "
+            f"{available // 1024**2:,} MiB available. Free space or select fewer files."
+        )
+    return {"needed": needed, "available": available}
+
+
+class TransferSpace:
+    """Track remaining known bytes and bound writes between filesystem checks."""
+
+    def __init__(self, total):
+        self.remaining = total
+        self.refresh()
+
+    def refresh(self):
+        report = check_space(self.remaining)
+        self.budget = min(RECHECK, report["available"] - RESERVE)
+        self.deadline = time.monotonic() + 5
+
+    def write(self, out, chunk, unknown=False):
+        count = len(chunk)
+        if unknown:
+            # Unknown streams must leave room for the rest of the selection.
+            self.remaining += count
+        if count > self.budget or time.monotonic() >= self.deadline or unknown:
+            self.refresh()
+        out.write(chunk)
+        self.remaining -= count
+        self.budget -= count
+
+
+DISK_FULL = "Storage is full. Free space on the destination disk or pool and check the share’s allocation settings."
+
+
+def disk_full(error):
+    return isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT)
+
+
 def download(data):
     global TASK
     try:
@@ -698,8 +757,15 @@ def download(data):
             files = [
                 dict(name=data["filename"], url=data["url"], sha256=data.get("sha256"))
             ]
+            for package in PACKAGES.values():
+                if package["url"] == data["url"] and package["sha"] == data.get(
+                    "sha256"
+                ):
+                    files[0]["size"] = package["size"]
+                    break
         if folder.exists():
             raise ValueError("Folder already exists. Choose another name.")
+        space = TransferSpace(sum(f.get("size") or 0 for f in files))
         stage = ROOT / (".localface-import-" + secrets.token_hex(12))
         stage.mkdir()
         try:
@@ -707,14 +773,20 @@ def download(data):
                 safe(f["name"])
                 target = stage / f["name"]
                 target.parent.mkdir(parents=True, exist_ok=True)
-                with upstream(f["url"]) as response, target.open("xb") as out:
+                with upstream(f["url"]) as response, ExitStack() as stack:
                     if response.getheader("Content-Type", "").startswith("text/html"):
                         raise ValueError(
                             "This URL returned a web page. Use a direct file link."
                         )
-                    total = int(
-                        response.getheader("Content-Length") or f.get("size") or 0
-                    )
+                    known = f.get("size") or 0
+                    total = int(response.getheader("Content-Length") or known)
+                    if total < 0 or (known and total != known):
+                        raise ValueError(
+                            "Source size changed. Check the file and retry."
+                        )
+                    space.remaining += total - known
+                    space.refresh()
+                    out = stack.enter_context(target.open("xb"))
                     sha = hashlib.sha256()
                     TASK = dict(
                         state="downloading",
@@ -725,7 +797,9 @@ def download(data):
                         total=total,
                     )
                     while chunk := response.read(1024 * 1024):
-                        out.write(chunk)
+                        if total and out.tell() + len(chunk) > total:
+                            raise ValueError("File exceeds declared size")
+                        space.write(out, chunk, unknown=not total)
                         sha.update(chunk)
                         TASK["done"] += len(chunk)
                     if (
@@ -736,6 +810,7 @@ def download(data):
                         raise ValueError("Incomplete file")
                     if f.get("sha256") and sha.hexdigest() != f["sha256"].lower():
                         raise ValueError("Checksum mismatch")
+            space.refresh()
             save_meta(
                 stage,
                 dict(
@@ -765,7 +840,7 @@ def download(data):
                 OSError: "Check storage space and network access.",
             }.get(type(e), "Download failed. Check the source and try again.")
         )
-        TASK = dict(state="error", message=message)
+        TASK = dict(state="error", message=DISK_FULL if disk_full(e) else message)
     finally:
         LOCK.release()
 
@@ -1084,7 +1159,7 @@ def receive_upload(stream, length):
     files = data["files"]
     if not isinstance(files, list) or not 0 < len(files) <= 10000:
         raise ValueError("Choose between 1 and 10,000 files")
-    remaining = length - 8 - int(prefix)
+    total = remaining = length - 8 - int(prefix)
     seen = set()
     for entry in files:
         path = entry["name"]
@@ -1098,6 +1173,7 @@ def receive_upload(stream, length):
         remaining -= size
     if remaining != 0:
         raise ValueError("File sizes do not match")
+    space = TransferSpace(total)
     stage = ROOT / (".localface-import-" + secrets.token_hex(12))
     stage.mkdir(mode=0o700)
     try:
@@ -1122,12 +1198,13 @@ def receive_upload(stream, length):
                         chunk = stream.read(min(remaining, 1024 * 1024))
                         if not chunk:
                             raise ValueError("Upload interrupted")
-                        out.write(chunk)
+                        space.write(out, chunk)
                         remaining -= len(chunk)
             finally:
                 os.close(fd)
         if stage.is_symlink():
             raise ValueError("Invalid staging folder")
+        space.refresh()
         save_meta(stage, metadata)
         stage.chmod(0o775)
         if dest.exists() or dest.is_symlink():
@@ -1480,7 +1557,13 @@ class Handler(BaseHTTPRequestHandler):
                         },
                         409,
                     )
-                except OSError:
+                except StorageError as e:
+                    TASK = {"state": "error", "message": str(e)}
+                    return self.send({"error": str(e)}, 507)
+                except OSError as e:
+                    if disk_full(e):
+                        TASK = {"state": "error", "message": DISK_FULL}
+                        return self.send({"error": DISK_FULL}, 507)
                     return self.send(
                         {
                             "error": "Upload failed. Check free space and share permissions."
@@ -1495,6 +1578,11 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length < 1024 * 1024:
                 raise ValueError("Invalid request length")
             data = json.loads(self.rfile.read(length))
+            if self.path == "/api/space":
+                try:
+                    return self.send(check_space(data["bytes"]))
+                except StorageError as e:
+                    return self.send({"error": str(e)}, 507)
             if self.path == "/api/preview":
                 return self.send(lookup(data["repo"]))
             name = data["id"]
