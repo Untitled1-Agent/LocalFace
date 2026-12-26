@@ -1,5 +1,6 @@
 """Network-independent tests. All fixture data is synthetic."""
 
+import hmac
 import http.client
 import json
 import os
@@ -475,6 +476,81 @@ class Library(unittest.TestCase):
         self.assertIn("Secure", header)
         with patch.object(server.time, "time", return_value=2100000000):
             self.assertFalse(active(header.split(";")[0]))
+
+    def test_rolling_login(self):
+        day = 86400
+        start = 1800000000
+        with patch.object(server.time, "time", return_value=start) as clock:
+            _, header, _ = self.browser("login", {"key": server.KEY})
+            cookie = header.split(";")[0]
+            marker = next((server.ROOT / server.SESSION_DIR).iterdir())
+            before = marker.stat().st_ino
+            clock.return_value += 600
+            self.assertIn(
+                f"Max-Age={server.TTL - 600}", self.browser("session", {}, cookie)[1]
+            )
+            self.assertEqual(marker.stat().st_ino, before)
+            for days in (89, 178, 267):
+                clock.return_value = start + days * day
+                self.assertEqual(
+                    self.browser("session", {}, cookie, header=False)[0], 403
+                )
+                _, header, body = self.browser("session", {}, cookie, origin="https")
+                self.assertTrue(json.loads(body)["signedIn"])
+                for flag in (
+                    cookie,
+                    "Secure",
+                    "HttpOnly",
+                    "SameSite=Strict",
+                    "Max-Age=7776000",
+                ):
+                    self.assertIn(flag, header)
+            clock.return_value += 89 * day
+            status, header, _ = self.browser(
+                "edit", {"id": "Sample", "title": "Test"}, cookie
+            )
+            self.assertEqual(status, 200)
+            self.assertIn("Max-Age=7776000", header)
+            clock.return_value += 89 * day
+            self.assertTrue(
+                json.loads(self.get(server.BROWSER + "session", {"Cookie": cookie})[1])[
+                    "signedIn"
+                ]
+            )
+            clock.return_value += day
+            _, header, body = self.browser("session", {}, cookie)
+            self.assertFalse(json.loads(body)["signedIn"])
+            self.assertFalse(header)
+
+    def test_temporary_and_legacy_login(self):
+        start = 1800000000
+        with patch.object(server.time, "time", return_value=start) as clock:
+            _, header, _ = self.browser("login", {"key": server.KEY, "remember": False})
+            cookie = header.split(";")[0]
+            token = cookie.split("=")[1]
+            host, port = self.httpd.server_address
+            marker = next((server.ROOT / server.SESSION_DIR).iterdir())
+            clock.return_value += 86000
+            self.assertFalse(self.browser("session", {}, cookie)[1])
+            clock.return_value += 400
+            self.assertFalse(
+                json.loads(self.browser("session", {}, cookie)[2])["signedIn"]
+            )
+            for lifetime in (86400, 86401):
+                expiry = str(clock.return_value + lifetime)
+                value = f"localface:{token}:{host}:{port}:{expiry}"
+                marker.write_text(
+                    expiry
+                    + " "
+                    + hmac.digest(server.KEY.encode(), value.encode(), "sha256").hex()
+                )
+                _, header, body = self.browser("session", {}, cookie)
+                self.assertTrue(json.loads(body)["signedIn"])
+                self.assertEqual("Max-Age=7776000" in header, lifetime > 86400)
+            self.browser("logout", {}, cookie)
+            self.assertFalse(
+                json.loads(self.browser("session", {}, cookie)[2])["signedIn"]
+            )
 
     def test_device_record_integrity(self):
         _, header, _ = self.browser("login", {"key": server.KEY})

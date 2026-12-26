@@ -981,6 +981,7 @@ def restore(host, model_id, runtime_id, include_draft, guide_only=False):
 
 BROWSER = "/api/localface/"
 TTL = 90 * 86400
+RENEW_INTERVAL = 3600
 SESSION_DIR = ".localface-sessions"
 SESSION_LOCK = threading.Lock()
 
@@ -992,7 +993,7 @@ def key_matches(candidate):
 
 
 def session_record(token, host, action="check", duration=0):
-    """Only store a signed expiry under a one-way identifier, never the cookie."""
+    """Return validity, or remaining cookie seconds for a remembered renewal."""
     if not re.fullmatch("[a-f0-9]{64}", token):
         return False
 
@@ -1011,16 +1012,25 @@ def session_record(token, host, action="check", duration=0):
         except FileNotFoundError:
             return False
         try:
+            now = int(time.time())
+
+            def save(lifetime, rolling):
+                value = ("r:" if rolling else "s:") + str(now + lifetime)
+                name = marker if action == "create" else secrets.token_hex(32)
+                out = os.open(
+                    name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd
+                )
+                try:
+                    with os.fdopen(out, "w") as f:
+                        f.write(value + " " + sign(value))
+                    if name != marker:
+                        os.replace(name, marker, src_dir_fd=fd, dst_dir_fd=fd)
+                except OSError:
+                    os.unlink(name, dir_fd=fd)
+                    raise
+
             if action == "create":
-                expiry = str(int(time.time()) + duration)
-                record = expiry + " " + sign(expiry)
-                with os.fdopen(
-                    os.open(
-                        marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd
-                    ),
-                    "w",
-                ) as f:
-                    f.write(record)
+                save(duration, duration == TTL)
                 return True
             if action == "delete":
                 os.unlink(marker, dir_fd=fd)
@@ -1030,15 +1040,25 @@ def session_record(token, host, action="check", duration=0):
                 "rb",
             ) as f:
                 record = f.read(96)
-            match = re.fullmatch(rb"([0-9]{10}) ([0-9a-f]{64})", record)
+            match = re.fullmatch(rb"((?:[rs]:)?[0-9]{10}) ([0-9a-f]{64})", record)
             if not match:
                 return False
-            expiry, mac = match.groups()
-            if not hmac.compare_digest(mac.decode(), sign(expiry.decode())):
+            value, mac = match.groups()
+            if not hmac.compare_digest(mac.decode(), sign(value.decode())):
                 return False
-            if int(expiry) <= time.time():
+            mode, _, expiry = value.rpartition(b":")
+            remaining = int(expiry) - now
+            if remaining <= 0:
                 os.unlink(marker, dir_fd=fd)
                 return False
+            # Legacy records lack a mode. During their final day they could
+            # be temporary, so leave those on their original deadline.
+            if action == "renew" and (mode == b"r" or (not mode and remaining > 86400)):
+                if remaining <= TTL - RENEW_INTERVAL:
+                    save(TTL, True)
+                    return TTL
+                # Recover if a previous Set-Cookie response was lost.
+                return remaining
             return True
         except FileNotFoundError:
             return False
@@ -1132,6 +1152,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         for name, value in (headers or {}).items():
             self.send_header(name, value)
+        if getattr(self, "renewed_cookie", None):
+            self.send_header("Set-Cookie", self.renewed_cookie)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
@@ -1152,9 +1174,19 @@ class Handler(BaseHTTPRequestHandler):
             return ""
         return cookies["lf_device"].value if "lf_device" in cookies else ""
 
-    def signed_in(self):
+    def device_cookie(self, token, max_age):
+        secure = "; Secure" if self.headers["Origin"].startswith("https://") else ""
+        return f"lf_device={token}; Path={BROWSER}; HttpOnly; SameSite=Strict{secure}{max_age}"
+
+    def signed_in(self, renew=False):
+        token = self.token()
         try:
-            return session_record(self.token(), self.headers.get("Host", ""))
+            valid = session_record(
+                token, self.headers.get("Host", ""), "renew" if renew else "check"
+            )
+            if type(valid) is int:
+                self.renewed_cookie = self.device_cookie(token, f"; Max-Age={valid}")
+            return bool(valid)
         except OSError:
             return False
 
@@ -1184,8 +1216,7 @@ class Handler(BaseHTTPRequestHandler):
                 },
                 503,
             )
-        secure = "; Secure" if self.headers["Origin"].startswith("https://") else ""
-        cookie = f"lf_device={token}; Path={BROWSER}; HttpOnly; SameSite=Strict{secure}{max_age}"
+        cookie = self.device_cookie(token, max_age)
         return self.send({"signedIn": login}, headers={"Set-Cookie": cookie})
 
     def do_GET(self):
@@ -1419,7 +1450,10 @@ class Handler(BaseHTTPRequestHandler):
             action = self.path[len(BROWSER) :]
             if action in ("login", "logout"):
                 return self.sign(action == "login")
-            if not self.signed_in():
+            active = self.signed_in(renew=True)
+            if action == "session":
+                return self.send({"signedIn": active})
+            if not active:
                 return self.send({"error": "Sign in to continue."}, 401)
             self.path = "/api/" + action
         elif not key_matches(self.headers.get("X-Admin-Key", "")):

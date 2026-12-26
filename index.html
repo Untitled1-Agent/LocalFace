@@ -1104,10 +1104,13 @@
         maxlength="1024"
       />
       <label class="row" for="remember"
-        ><input id="remember" type="checkbox" checked />Remember this browser
-        for 90 days</label
+        ><input id="remember" type="checkbox" checked />Remember this
+        browser</label
       >
-      <small>Only on a private device and trusted network.</small>
+      <small
+        >On trusted devices only. Stays signed in until 90 days of
+        inactivity.</small
+      >
       <div class="actions">
         <button id="loginSubmit" class="primary">Sign in</button>
       </div>
@@ -1322,10 +1325,11 @@
         state ? "Admin · Manage sign-in" : "Sign in",
       );
     }
+    let nextCheck = 0;
     async function checkSession() {
-      const result = await fetch(browser + "session");
-      if (!result.ok) throw Error("Unable to reach the library.");
-      setUser((await result.json()).signedIn);
+      const result = await api("session", {});
+      nextCheck = Date.now() + 3600000;
+      setUser(result.signedIn);
       return signed;
     }
     function manage(next, reason) {
@@ -2476,7 +2480,25 @@
       prepareCard(null);
       if (preview && $("source").selectedIndex === 0) suggest(preview.metadata);
     };
-    checkSession().catch(() => {});
+    function resume() {
+      if (!document.hidden) checkSession().catch(() => {});
+    }
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("focus", resume);
+    window.addEventListener("pageshow", (e) => {
+      if (e.persisted) resume();
+    });
+    function activity(e) {
+      if (e.isTrusted && !document.hidden && Date.now() >= nextCheck) {
+        nextCheck = Date.now() + 3600000;
+        checkSession().catch(() => {
+          nextCheck = Date.now() + 60000;
+        });
+      }
+    }
+    for (const event of ["pointerdown", "keydown", "wheel", "touchmove"])
+      document.addEventListener(event, activity, { passive: true });
+    resume();
     $("add").onclick = () => show(null);
     $("close").onclick = () => $("modal").close();
     refresh();
