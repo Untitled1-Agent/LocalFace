@@ -75,11 +75,20 @@ For a [Diffusers pipeline](https://huggingface.co/docs/diffusers/using-diffusers
 
 **Runtimes → Add runtime → ComfyUI** stores the Apple silicon [Comfy Desktop 1.4.0 installer](https://github.com/Comfy-Org/Comfy-Desktop/releases/tag/v1.4.0) from the project's [official distribution channel](https://github.com/Comfy-Org/Comfy-Desktop#download). The preset pins the arm64 DMG's size and SHA-256. **First launch requires internet** to [install ComfyUI and dependencies](https://docs.comfy.org/installation/desktop/install). Prepare your workflows, nodes and supporting models before going offline. A unique local ComfyUI runtime can be suggested for generators. Verify the pairing and folder layout yourself. Some Diffusers pipelines need conversion or a different runtime. You can link another runtime manually.
 
+## Keep newer runtime packages alongside existing ones
+
+Open **Runtimes → Runtime updates**. Sign in and choose **Check now** to check all supported engines and download eligible updates, or **Enable daily checks** to repeat this automatically. Daily checks start on the next minute tick if due and run 24 hours after the last completed check. A busy import defers the scheduled check. A manual check during a transfer gives a retry message.
+
+- LocalFace checks the official GitHub releases for [Splash](https://github.com/incoai/splash/releases), [oMLX](https://github.com/jundot/omlx/releases), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases) and [llama.cpp](https://github.com/ggml-org/llama.cpp/releases). It reads the latest release, or the highest stable version among sherpa-onnx’s six recent releases to exclude nightly builds and model bundles. The panel reports skipped builds, including prereleases, unfamiliar asset names and missing digests. ComfyUI Desktop remains a manual preset.
+- Each eligible Apple silicon package must be newer than the bundled preset, at most 1 GiB and match the official asset URL, byte count and SHA-256. LocalFace stages it in a new versioned folder under the usual storage checks. Existing versions stay in place. After three newer version folders per engine, archive an older update outside the share to allow another. Nothing gets removed automatically.
+- The panel shows the latest check, release link and checksum when available. This verifies the transferred bytes at check time. Test the new runtime on your Mac before switching. LocalFace never executes packages or changes existing model links. Keep your working version as a fallback. Clients should independently validate each candidate against official metadata before using it, even when a folder name matches.
+- Daily checks default to off. The signed setting and last report live in the hidden `.localface-updates` file. Rotating the admin key invalidates the saved setting at restart. Re-enable it if desired.
+
 ## Build an offline Mac kit
 
 **Models** holds weights, generators, adapters, draft models and speech models. **Runtimes** holds the tools that open them. LocalFace serves the files. Your Mac runs them.
 
-1. With internet access, open **Runtimes → Add runtime**. Select just the Apple silicon packages you want, or add a custom HTTPS URL. The presets include llama.cpp, Splash, oMLX and sherpa-onnx. No software downloads until you confirm. For SMB, prefix each runtime folder with `Runtime-`.
+1. With internet access, open **Runtimes → Add runtime**. Select just the Apple silicon packages you want, or add a custom HTTPS URL. The presets include llama.cpp, Splash, oMLX and sherpa-onnx. Manual presets download only after confirmation. For SMB, prefix each runtime folder with `Runtime-`.
 2. From **Models**, expand a model and choose **Edit details** to set its type, link one or more runtimes and optionally select a draft. The runtime view links back to the models that use it. Suggestions for recognized folder names are editable. A link records your intended pairing, not a compatibility guarantee.
 3. For speech, choose **Models → Add model → Direct link or package** and select Whisper Turbo for speech to text or a Piper voice for text to speech. Store the sherpa-onnx runtime once for both. SMB folders starting with `STT-` and `TTS-` also appear in the corresponding filters.
 4. Before disconnecting, verify every required file is present. For GGUF, include all numbered shards and, for vision, the matching projector. For Splash, add its DFlash2 folder, including config, indexes and all weights. For MLX, include configuration and tokenizer files. Check each release's OS and memory requirements and test on the target machine.
@@ -153,6 +162,8 @@ Use the URL returned in each file's `url` field, prefixed with the server addres
 | Method and route | Purpose |
 | --- | --- |
 | GET /api/models | List model directories with file URLs, optional search via q |
+| GET /api/updates | Daily setting, check time, running status and last results |
+| POST /api/updates | Admin only. Send `{"enabled":true}` or `{"enabled":false}` to configure the schedule, or `{"check":true}` to start a check and save eligible packages |
 | GET /api/packages | Optional Apple silicon presets |
 | GET /api/guide?id=ID&runtime=RUNTIME&draft=1 | Local setup steps for the selected linked folders |
 | GET /restore.sh?id=ID&runtime=RUNTIME&draft=1 | Download a transfer script. Omit runtime or draft to skip them |

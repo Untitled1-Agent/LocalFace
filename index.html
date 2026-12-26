@@ -1138,6 +1138,49 @@
         margin-left: auto;
       }
     }
+    #runtimeUpdates {
+      margin-top: 16px;
+      background: #f6faf6;
+    }
+    #runtimeUpdates summary {
+      padding: 16px 20px;
+    }
+    #runtimeUpdates .updateBody {
+      padding: 0 20px 16px;
+      font-size: 14px;
+      line-height: 1.55;
+      color: #42574e;
+    }
+    #runtimeUpdates .row {
+      flex-wrap: wrap;
+    }
+    #updateSummary {
+      display: block;
+      font-size: 13px;
+      color: #516d61;
+    }
+    #updateResults {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+      gap: 10px;
+    }
+    #updateResults > div {
+      padding: 13px 15px;
+      border: 1px solid #dfe8df;
+      border-radius: 12px;
+      background: white;
+      overflow-wrap: anywhere;
+    }
+    #updateResults small {
+      display: block;
+      margin-top: 5px;
+    }
+    #updateResults a {
+      color: #116854;
+    }
+    #updateError {
+      color: #9e3621;
+    }
   </style>
   <header>
     <nav>
@@ -1224,6 +1267,27 @@
         <option value="">All types</option>
       </select>
     </div>
+    <details id="runtimeUpdates" hidden>
+      <summary>
+        <div class="grow">
+          <strong>Runtime updates</strong
+          ><span id="updateSummary" aria-live="polite"
+            >Apple silicon · Manage releases</span
+          >
+        </div>
+      </summary>
+      <div class="updateBody">
+        Check official releases and save newer stable packages to this NAS. Keep
+        existing versions and up to three updates per engine. Nothing runs
+        automatically. Verify compatibility on your Mac before switching.
+        <p class="row">
+          <button id="checkUpdates" class="primary">Check now</button
+          ><button id="dailyUpdates" disabled>Enable daily checks</button>
+        </p>
+        <div id="updateError" role="alert"></div>
+        <div id="updateResults"></div>
+      </div>
+    </details>
     <div class="toolbar">
       <div class="search">
         <svg
@@ -2463,9 +2527,90 @@
       }
     };
 
+    let updateRequest = 0,
+      updateTimer,
+      daily = false,
+      checking = false,
+      checkedAt;
+    async function updates(action) {
+      if (action && !signed)
+        return manage(
+          () => updates(action),
+          "Sign in to manage runtime updates.",
+        );
+      const token = ++updateRequest;
+      clearTimeout(updateTimer);
+      $("checkUpdates").disabled = $("dailyUpdates").disabled = true;
+      try {
+        const info = await api("updates", action);
+        if (token !== updateRequest) return;
+        daily = info.enabled;
+        $("dailyUpdates").textContent = daily
+          ? "Turn off daily checks"
+          : "Enable daily checks";
+        $("dailyUpdates").setAttribute("aria-pressed", daily);
+        $("updateSummary").textContent =
+          (daily ? "Daily" : "Manual") +
+          " · " +
+          (info.running
+            ? "Checking releases…"
+            : info.checked
+              ? "Checked " + new Date(info.checked * 1000).toLocaleString()
+              : "No checks yet");
+        $("updateError").textContent = info.warning || "";
+        const results = $("updateResults");
+        results.replaceChildren();
+        for (const row of info.results) {
+          const item = el("div"),
+            title = el(
+              "strong",
+              row.id?.replace(/^Runtime-/, "") || row.family,
+            );
+          item.append(title, el("div", row.message));
+          if (row.sha) {
+            const link = el("a", "Release on GitHub ↗");
+            link.href =
+              row.url.split("/download/")[0] +
+              "/tag/" +
+              row.url.split("/download/")[1].split("/")[0];
+            link.target = "_blank";
+            link.rel = "noreferrer";
+            item.append(
+              link,
+              el("small", bytes(row.size) + " · SHA-256 " + row.sha),
+            );
+          }
+          results.append(item);
+        }
+        if (info.running) {
+          updateTimer = setTimeout(() => updates(), 2000);
+        } else if (
+          checking ||
+          action?.check ||
+          (checkedAt !== undefined && checkedAt !== info.checked)
+        ) {
+          refresh();
+        }
+        checking = info.running;
+        checkedAt = info.checked;
+      } catch (e) {
+        if (token !== updateRequest) return;
+        $("updateError").textContent = e.message;
+        if (checking) updateTimer = setTimeout(() => updates(), 5000);
+      } finally {
+        if (token === updateRequest) {
+          $("checkUpdates").disabled = checking;
+          $("dailyUpdates").disabled = checkedAt === undefined;
+        }
+      }
+    }
+    $("dailyUpdates").onclick = () => updates({ enabled: !daily });
+    $("checkUpdates").onclick = () => updates({ check: true });
     function switchTab(tab) {
       clearFilters();
       section = tab;
+      $("runtimeUpdates").hidden = section !== "runtimes";
+      if (section === "runtimes") updates();
       $("search").value = "";
       $("category").value = "";
       $("category").hidden = section === "runtimes";
@@ -3852,6 +3997,10 @@
         const t = await api("status"),
           n = $("notice");
         n.hidden = t.state === "idle" || dismissed === JSON.stringify(t);
+        if (t.state === "checking") {
+          n.hidden = true;
+          if (section === "runtimes" && !checking) updates();
+        }
         n.dataset.state = t.state;
         n.textContent =
           t.state === "error"

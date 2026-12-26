@@ -54,6 +54,139 @@ class Library(unittest.TestCase):
         finally:
             with_connection.close()
 
+    def test_update_auth_and_schedule(self):
+        headers = {"X-Admin-Key": server.KEY}
+        with patch.dict(server.UPDATES, clear=False):
+            self.assertFalse(server.start_updates(scheduled=True))
+            self.assertEqual(self.get("/api/updates", {}, {"enabled": True})[0], 403)
+            self.assertEqual(
+                self.get(
+                    "/api/updates",
+                    headers,
+                    {"check": True, "url": "https://example.com"},
+                )[0],
+                400,
+            )
+            self.assertEqual(
+                self.get("/api/updates", headers, {"enabled": True})[0], 200
+            )
+            self.assertTrue(server.read_updates()["enabled"])
+            with patch.object(server, "KEY", "rotated"):
+                self.assertEqual(server.read_updates(), {})
+            with server.LOCK:
+                self.assertFalse(server.start_updates(scheduled=True))
+                self.assertEqual(
+                    self.get("/api/updates", headers, {"check": True})[0], 409
+                )
+            with patch.object(server, "upstream", side_effect=TimeoutError()):
+                self.assertTrue(server.start_updates(scheduled=True))
+                self.assertTrue(server.LOCK.acquire(timeout=4))
+                server.LOCK.release()
+                self.assertFalse(server.start_updates(scheduled=True))
+                info = json.loads(self.get("/api/updates")[1])
+                self.assertFalse(info["running"])
+                self.assertTrue(info["results"][0]["skipped"])
+            (server.ROOT / ".localface-updates").write_text('{"enabled":true}')
+            self.assertEqual(server.read_updates(), {})
+
+    def test_stable_release_policy(self):
+        policy = server.releases
+        for key, spec in server.PACKAGES.items():
+            if not key.startswith("Runtime-") or "ComfyUI" in key:
+                continue
+            family, version = policy.identify(key)
+            self.assertFalse(policy.newer(key, key))
+            asset = dict(
+                name=spec["name"],
+                size=spec["size"],
+                digest="sha256:" + spec["sha"],
+                state="uploaded",
+                browser_download_url=spec["url"],
+            )
+            data = dict(
+                draft=False,
+                prerelease=False,
+                tag_name=spec["url"].split("/")[-2],
+                assets=[asset],
+            )
+            self.assertEqual(policy.package(family, data, version), (key, spec))
+            if family == "sherpa-onnx":
+                self.assertEqual(
+                    policy.package(family, [dict(tag_name="nightly"), data]),
+                    (key, spec),
+                )
+            for invalid in [
+                dict(draft=True),
+                dict(prerelease=True),
+                dict(tag_name="1.0.0-beta"),
+                dict(assets=[asset, asset]),
+                dict(assets=[dict(asset, digest=None)]),
+                dict(assets=[dict(asset, size=0)]),
+                dict(
+                    assets=[dict(asset, browser_download_url="https://example.com/bad")]
+                ),
+            ]:
+                with self.assertRaises(ValueError):
+                    policy.package(family, {**data, **invalid}, version)
+        self.assertTrue(policy.newer("Runtime-oMLX-0.10.0", "Runtime-oMLX-0.9.9"))
+
+    def test_save_verified_updates(self):
+        from io import BytesIO
+
+        family = "Splash"
+        base = server.ROOT / "Runtime-Splash-1.9.0"
+        base.mkdir()
+        (base / "existing").write_bytes(b"keep")
+        spec = server.PACKAGES[base.name]
+        target = server.ROOT / "Runtime-Splash-1.10.0"
+        filename = spec["name"].replace("1.9.0", "1.10.0")
+        asset = dict(
+            name=filename,
+            size=3,
+            digest="sha256:" + server.hashlib.sha256(b"abc").hexdigest(),
+            state="uploaded",
+            browser_download_url=spec["url"].replace("1.9.0", "1.10.0"),
+        )
+        data = dict(draft=False, prerelease=False, tag_name="1.10.0", assets=[asset])
+        binary = b"xyz"
+
+        def upstream(url, official=False):
+            self.assertTrue(official)
+            if url == server.releases.api_url(family):
+                return BytesIO(json.dumps(data).encode())
+            self.assertEqual(url, asset["browser_download_url"])
+            resp = BytesIO(binary)
+            resp.getheader = lambda name, *args: (
+                "3" if name == "Content-Length" else "application/octet-stream"
+            )
+            return resp
+
+        with patch.object(server, "upstream", side_effect=upstream), server.LOCK:
+            with patch.object(
+                server,
+                "check_space",
+                side_effect=server.StorageError("Need more space"),
+            ):
+                with self.assertRaisesRegex(ValueError, "space"):
+                    server.check_family(family, {})
+            with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
+                server.check_family(family, {})
+            self.assertFalse(target.exists())
+            self.assertFalse(list(server.ROOT.glob(".localface-import-*")))
+            binary = b"abc"
+            self.assertIn("verified", server.check_family(family, {}))
+            self.assertTrue(server.LOCK.locked())
+            self.assertIn("Already saved", server.check_family(family, {}))
+            self.assertEqual((base / "existing").read_bytes(), b"keep")
+            (target / filename).write_bytes(b"bad")
+            with self.assertRaisesRegex(ValueError, "Checksum"):
+                server.check_family(family, {})
+            self.assertEqual((target / filename).read_bytes(), b"bad")
+            target.rename(server.ROOT / "Runtime-Splash-1.9.1")
+            with patch.object(server, "UPDATE_LIMIT", 1):
+                with self.assertRaisesRegex(ValueError, "retained"):
+                    server.check_family(family, {})
+
     def test_smb(self):
         (self.model / "partial.part").touch()
         (self.model / "link").symlink_to(self.model / "weights.gguf")

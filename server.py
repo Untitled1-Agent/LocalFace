@@ -1,5 +1,6 @@
 """LocalFace: a LAN model library. No database or inference runtime."""
 
+import releases
 import errno
 import functools
 import hashlib
@@ -931,7 +932,7 @@ def civi_lookup(raw):
     return dict(**result, revision=revision, versions=versions)
 
 
-def upstream(url):
+def upstream(url, *, official=False):
     civitai = url.startswith(CIVI + "/")
     # Connect to the checked public address, retaining TLS hostname verification.
     for _ in range(8):
@@ -944,6 +945,13 @@ def upstream(url):
             or u.port not in (443, None)
         ):
             raise ValueError("Use a public HTTPS link on port 443")
+        if official and u.hostname not in (
+            "api.github.com",
+            "github.com",
+            "release-assets.githubusercontent.com",
+            "objects.githubusercontent.com",
+        ):
+            raise ValueError("Unexpected release redirect.")
         if (
             civitai
             and u.hostname.endswith("civitai.com")
@@ -1075,7 +1083,7 @@ def disk_full(error):
     return isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT)
 
 
-def download(data):
+def download(data, *, release=None):
     global TASK
     try:
         folder = safe(data["id"])
@@ -1134,6 +1142,8 @@ def download(data):
                 ):
                     files[0]["size"] = package["size"]
                     break
+        if release:
+            files[0]["size"] = release["size"]
         if folder.exists():
             raise ValueError("Folder already exists. Choose another name.")
         space = TransferSpace(sum(f.get("size") or 0 for f in files))
@@ -1144,7 +1154,14 @@ def download(data):
                 safe(f["name"])
                 target = stage / f["name"]
                 target.parent.mkdir(parents=True, exist_ok=True)
-                with upstream(f["url"]) as response, ExitStack() as stack:
+                with (
+                    (
+                        upstream(f["url"], official=True)
+                        if release
+                        else upstream(f["url"])
+                    ) as response,
+                    ExitStack() as stack,
+                ):
                     if provenance and response.getheader(
                         "Content-Type", ""
                     ).lower().startswith(("text/", "application/json")):
@@ -1212,7 +1229,8 @@ def download(data):
         finally:
             if stage.exists():
                 shutil.rmtree(stage)
-        TASK = dict(state="complete", file=data["id"])
+        if not release:
+            TASK = dict(state="complete", file=data["id"])
     except Exception as e:
         message = (
             str(e)
@@ -1225,7 +1243,169 @@ def download(data):
         )
         TASK = dict(state="error", message=DISK_FULL if disk_full(e) else message)
     finally:
+        if not release:
+            LOCK.release()
+
+
+# The share may be editable over SMB. Only signed state can enable scheduled
+# network access. No URLs, filenames or digests are taken from this state.
+UPDATE_LIMIT = 3
+UPDATE_MUTEX = threading.RLock()
+UPDATES = dict(enabled=False, checked=0, results=[], running=False)
+
+
+def read_updates():
+    try:
+        path = ROOT / ".localface-updates"
+        if path.is_symlink() or not path.is_file():
+            return {}
+        with path.open("rb") as f:
+            signature, payload = f.read(65536).split(b"\n", 1)
+        if hmac.compare_digest(
+            signature,
+            hmac.digest(KEY.encode(), b"updates:" + payload, "sha256").hex().encode(),
+        ):
+            return json.loads(payload)
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def save_updates(**changes):
+    with UPDATE_MUTEX:
+        info = {**UPDATES, **changes}
+        payload = json.dumps(
+            {k: info[k] for k in ("enabled", "checked", "results")}
+        ).encode()
+        tmp = ROOT / (".localface-settings-" + secrets.token_hex(12))
+        try:
+            with tmp.open("xb") as f:
+                f.write(
+                    hmac.digest(KEY.encode(), b"updates:" + payload, "sha256")
+                    .hex()
+                    .encode()
+                    + b"\n"
+                    + payload
+                )
+            tmp.replace(ROOT / ".localface-updates")
+        except OSError as exc:
+            raise ValueError(
+                "Cannot save update settings. Check the share’s permissions and free space."
+            ) from exc
+        finally:
+            tmp.unlink(missing_ok=True)
+        UPDATES.update(changes)
+        UPDATES.pop("warning", None)
+
+
+def update_status():
+    with UPDATE_MUTEX:
+        return {**UPDATES, "limit": UPDATE_LIMIT}
+
+
+def check_family(family, result):
+    with upstream(releases.api_url(family), official=True) as response:
+        payload = response.read(8 * 1024**2 + 1)
+    if len(payload) > 8 * 1024**2:
+        raise ValueError("Release feed exceeds 8 MiB.")
+    name, spec = releases.package(family, json.loads(payload))
+    result.update(id=name, size=spec["size"], sha=spec["sha"], url=spec["url"])
+    prefix = f"Runtime-{family}-"
+    base = next(k for k in PACKAGES if k.startswith(prefix))
+    if not releases.newer(name, base):
+        return "No newer stable package."
+    if safe(name).exists():
+        path = safe(name + "/" + spec["name"])
+        if not path.is_file() or path.stat().st_size != spec["size"]:
+            raise ValueError("Folder conflict. Existing files left untouched.")
+        with path.open("rb") as f:
+            if hashlib.file_digest(f, "sha256").hexdigest() != spec["sha"]:
+                raise ValueError(
+                    "Checksum mismatch in existing folder. Review it on the share."
+                )
+        return "Already saved · SHA-256 verified."
+    others = 0
+    for folder in ROOT.glob(prefix + "*"):
+        try:
+            if releases.newer(folder.name, base):
+                others += 1
+        except ValueError:
+            continue
+    if others >= UPDATE_LIMIT:
+        raise ValueError(
+            "Three newer versions retained. Archive an older update outside this share to make room."
+        )
+    data = dict(
+        id=name,
+        filename=spec["name"],
+        url=spec["url"],
+        sha256=spec["sha"],
+        kind="runtime",
+    )
+    download(data, release=spec)
+    if TASK["state"] == "error":
+        raise ValueError(TASK["message"])
+    return "Saved · SHA-256 verified."
+
+
+def run_updates():
+    global TASK
+    results = []
+    try:
+        for family in releases.REPOS:
+            TASK = dict(state="checking", file=family)
+            result = dict(family=family)
+            try:
+                result["message"] = check_family(family, result)
+            except Exception as exc:
+                result["message"] = (
+                    str(exc)
+                    if isinstance(exc, ValueError)
+                    else "Cannot read official release. Retry later."
+                )
+                result["skipped"] = True
+            results.append(result)
+        results.append(
+            dict(
+                family="ComfyUI Desktop",
+                message="Manual only. No supported GitHub digest feed.",
+            )
+        )
+        try:
+            save_updates(checked=int(time.time()), results=results)
+        except ValueError as exc:
+            UPDATES.update(warning=str(exc), results=results, checked=int(time.time()))
+    finally:
+        TASK = {"state": "idle"}
+        UPDATES["running"] = False
         LOCK.release()
+
+
+def start_updates(scheduled=False):
+    global TASK
+    with UPDATE_MUTEX:
+        if scheduled and (
+            not UPDATES["enabled"] or time.time() - UPDATES["checked"] < 86400
+        ):
+            return False
+        if not LOCK.acquire(False):
+            return False
+        UPDATES["running"] = True
+        TASK = {"state": "checking"}
+        try:
+            threading.Thread(target=run_updates, daemon=True).start()
+        except RuntimeError:
+            TASK = {"state": "idle"}
+            UPDATES["running"] = False
+            LOCK.release()
+            raise
+        return True
+
+
+def schedule():
+    while True:
+        time.sleep(60)
+        start_updates(scheduled=True)
 
 
 def speech_steps(model):
@@ -1717,6 +1897,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(
                 Path(__file__).with_name("icon.png").read_bytes(), kind="image/png"
             )
+        if u.path == "/api/updates":
+            return self.send(update_status())
         if u.path == "/api/packages":
             return self.send(PACKAGES)
         if u.path.startswith("/sha256/"):
@@ -1755,6 +1937,8 @@ class Handler(BaseHTTPRequestHandler):
             params = parse_qs(u.query)
             return self.send(catalog(params.get("q", [""])[0], params))
         if u.path == "/api/status":
+            if UPDATES["running"] and TASK["state"] != "downloading":
+                return self.send({"state": "checking"})
             return self.send(TASK)
         if not u.path.startswith("/files/"):
             return self.send({}, 404)
@@ -1988,6 +2172,28 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length < 1024 * 1024:
                 raise ValueError("Invalid request length")
             data = json.loads(self.rfile.read(length))
+            if self.path == "/api/updates":
+                if (
+                    isinstance(data, dict)
+                    and list(data) == ["enabled"]
+                    and type(data["enabled"]) is bool
+                ):
+                    save_updates(enabled=data["enabled"])
+                    return self.send(update_status())
+                if (
+                    isinstance(data, dict)
+                    and list(data) == ["check"]
+                    and data["check"] is True
+                ):
+                    if not start_updates():
+                        return self.send(
+                            {
+                                "error": "A transfer is in progress. Try again when it finishes."
+                            },
+                            409,
+                        )
+                    return self.send(update_status(), 202)
+                raise ValueError("Choose Check now or a daily update setting.")
             if self.path == "/api/space":
                 try:
                     return self.send(check_space(data["bytes"]))
@@ -2075,4 +2281,6 @@ if __name__ == "__main__":
             and entry.is_dir()
         ):
             shutil.rmtree(entry, ignore_errors=True)
+    UPDATES.update(read_updates())
+    threading.Thread(target=schedule, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", 8090), Handler).serve_forever()
