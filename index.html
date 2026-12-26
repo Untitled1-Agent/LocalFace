@@ -998,6 +998,134 @@
         font-size: 17px;
       }
     }
+    #settingsButton {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: transparent;
+      border-color: transparent;
+      min-height: 44px;
+      padding: 10px;
+      color: #42574e;
+    }
+    #settingsButton:hover {
+      background: #e2f1e7;
+      color: #14563e;
+    }
+    #settings {
+      width: min(440px, 94vw);
+    }
+    #saveSettings {
+      width: 100%;
+      margin-top: 20px;
+    }
+    #machineForm > p {
+      font-size: 14px;
+      color: #52645f;
+    }
+    .fit,
+    #budgetCard {
+      border-radius: 12px;
+      padding: 14px;
+      font-size: 13px;
+      line-height: 1.55;
+      background: #f1f4f3;
+      color: #4a5a55;
+      overflow-wrap: anywhere;
+    }
+    #budgetCard {
+      margin: 16px 0 10px;
+      background: #edf6f1;
+      color: #14563e;
+    }
+    #budget {
+      display: block;
+      margin-bottom: 4px;
+    }
+    #memoryHint:not(:empty) {
+      margin-top: 12px;
+    }
+    #library .fit {
+      margin: 12px 20px;
+    }
+    .fit[data-state="fits"] {
+      background: #edf6f1;
+      color: #175d48;
+    }
+    .fit[data-state="tight"] {
+      background: #fff5da;
+      color: #764c0d;
+    }
+    .fit[data-state="over"],
+    .fit[data-state="exceeds"] {
+      background: #ffede7;
+      color: #902f19;
+    }
+    .fit .row {
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .fit b {
+      font-size: 14px;
+      min-width: 100px;
+    }
+    .fit button {
+      color: inherit;
+      background: transparent;
+      border: 0;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      padding: 3px 0;
+      font-size: 13px;
+    }
+    .fitMeter {
+      position: relative;
+      background: #172c271c;
+      border-radius: 4px;
+      height: 6px;
+      margin: 9px 0;
+    }
+    .fitMeter div {
+      height: 100%;
+      background: currentColor;
+      border-radius: 4px;
+    }
+    .fitMeter i {
+      position: absolute;
+      width: 2px;
+      height: 12px;
+      top: -3px;
+      background: #172c27;
+      border: 1px solid white;
+      box-sizing: content-box;
+    }
+    @media (max-width: 670px) {
+      #settingsButton span {
+        display: none;
+      }
+      #settingsButton {
+        padding: 8px;
+      }
+    }
+    @media (max-width: 420px) {
+      .brand svg {
+        display: none;
+      }
+      #settingsButton {
+        padding: 5px;
+      }
+    }
+    @media (max-width: 365px) {
+      nav {
+        height: auto;
+        min-height: 84px;
+        flex-wrap: wrap;
+        padding-block: 10px;
+      }
+      .accountBar {
+        margin-left: auto;
+      }
+    }
   </style>
   <header>
     <nav>
@@ -1015,6 +1143,22 @@
         >LocalFace
       </div>
       <div class="row accountBar">
+        <button id="settingsButton" aria-label="Settings" title="Settings">
+          <svg
+            width="19"
+            height="19"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <path d="M2 5h4m4 0h8M2 15h8m4 0h4" />
+            <circle cx="8" cy="5" r="2.4" />
+            <circle cx="12" cy="15" r="2.4" /></svg
+          ><span>Settings</span>
+        </button>
         <button id="account">
           <svg
             width="16"
@@ -1201,6 +1345,64 @@
     </div>
     <p role="alert" id="loginError"></p>
   </dialog>
+  <dialog id="settings" aria-labelledby="settingsHeading">
+    <form id="machineForm">
+      <div class="row">
+        <h2 class="grow" id="settingsHeading">Settings</h2>
+        <button type="button" id="closeSettings" aria-label="Close settings">
+          ✕
+        </button>
+      </div>
+      <p>
+        Choose the machine that runs your models. Estimates assume all weights
+        load into one memory pool.
+      </p>
+      <label for="machine">Machine</label>
+      <select id="machine">
+        <option value="apple">Apple silicon · Unified memory</option>
+        <option value="cpu">CPU · System RAM</option>
+        <option value="gpu">Dedicated GPU · VRAM</option>
+      </select>
+      <label for="capacity">Installed memory</label>
+      <select id="capacity">
+        <option value="4">4 GiB</option>
+        <option value="6">6 GiB</option>
+        <option value="8">8 GiB</option>
+        <option value="12">12 GiB</option>
+        <option value="16">16 GiB</option>
+        <option value="18">18 GiB</option>
+        <option value="24">24 GiB</option>
+        <option value="32">32 GiB</option>
+        <option value="36">36 GiB</option>
+        <option value="48">48 GiB</option>
+        <option value="64">64 GiB</option>
+        <option value="80">80 GiB</option>
+        <option value="96">96 GiB</option>
+        <option value="128">128 GiB</option>
+        <option value="192">192 GiB</option>
+        <option value="256">256 GiB</option>
+        <option value="512">512 GiB</option>
+
+        <option value="custom">Custom size…</option>
+      </select>
+      <div id="customRow" hidden>
+        <label for="customRam">Memory in GiB</label>
+        <input
+          id="customRam"
+          type="number"
+          step="1"
+          min="1"
+          max="8192"
+          required
+        />
+      </div>
+      <div id="budgetCard" role="status">
+        <strong id="budget"></strong><span id="allowance"></span>
+      </div>
+      <small id="profileNote"></small>
+      <button id="saveSettings" class="primary">Save settings</button>
+    </form>
+  </dialog>
   <dialog id="modal">
     <form id="form">
       <div class="row">
@@ -1284,6 +1486,7 @@
           after copying to make it visible.
         </p>
       </div>
+      <div id="memoryHint" role="status"></div>
       <div id="fields">
         <details id="expert">
           <summary id="expertTitle">Expert mode</summary>
@@ -1401,6 +1604,243 @@
       }
       return n.toFixed(i ? 1 : 0) + " " + ["B", "KiB", "MiB", "GiB", "TiB"][i];
     }
+    // Memory estimate helpers
+    const machineNames = {
+      apple: "Apple silicon",
+      cpu: "CPU",
+      gpu: "Dedicated GPU",
+    };
+    const defaultMachine = { machine: "apple", capacity: 32 };
+    function validMachine(value) {
+      return (
+        !!value &&
+        typeof value.machine === "string" &&
+        Object.hasOwn(machineNames, value.machine) &&
+        Number.isInteger(value.capacity) &&
+        value.capacity >= 1 &&
+        value.capacity <= 8192
+      );
+    }
+    function memoryBudget(profile) {
+      const system = profile.machine === "gpu" ? 1 : 4;
+      const runtime = 2;
+      return {
+        system,
+        runtime,
+        budget: Math.max(0, profile.capacity - system - runtime),
+      };
+    }
+    function estimateMemory(files, profile) {
+      const unknown = (reason) => ({
+        state: "unknown",
+        label: "Fit unknown",
+        reason,
+      });
+      if (
+        files.some((f) =>
+          /\.(zip|tgz|gz|bz2|xz|zst|7z|rar|tar|npz)$/i.test(f.name),
+        )
+      )
+        return unknown("Extract the archive to estimate memory.");
+      const weights = files.filter((f) =>
+        /\.(gguf|safetensors|bin|pt|pth|onnx|ckpt|h5|msgpack|tflite|npz)$/i.test(
+          f.name,
+        ),
+      );
+      if (
+        !weights.length ||
+        weights.some((f) => !Number.isSafeInteger(f.size) || f.size <= 0)
+      )
+        return unknown(
+          "Choose weights with a known size or check after downloading.",
+        );
+      const base = weights.filter(
+        (f) => !/(?:^|\/)mmproj[^/]*\.gguf$/i.test(f.name),
+      );
+      if (!base.length)
+        return unknown("Select the main weights to estimate fit.");
+      const groups = new Map();
+      for (const f of base) {
+        const match = f.name.match(
+          /^(.*)-(\d{5})-of-(\d{5})(\.(?:gguf|safetensors|bin))$/i,
+        );
+        const key = match
+          ? JSON.stringify([match[1], match[3], match[4]])
+          : f.name;
+        if (!groups.has(key))
+          groups.set(key, {
+            parts: new Set(),
+            total: match ? Number(match[3]) : 1,
+          });
+        groups.get(key).parts.add(match ? Number(match[2]) : 1);
+      }
+      if (groups.size > 1 || weights.length - base.length > 1)
+        return unknown(
+          "Multiple weight sets. Select one version to compare it.",
+        );
+      const { parts, total } = groups.values().next().value;
+      if (
+        parts.size !== total ||
+        parts.size !== base.length ||
+        [...parts].some((n) => n < 1 || n > total)
+      )
+        return unknown("Select all numbered shards for an estimate.");
+      if (files.some((f) => /\.onnx[._]data$/i.test(f.name)))
+        return unknown("External ONNX data can change memory use.");
+      const size = weights.reduce((sum, f) => sum + f.size, 0);
+      const gib = size / 1024 ** 3,
+        { budget } = memoryBudget(profile);
+      const status = (state, label, reason) => ({
+        state,
+        label,
+        reason,
+        size,
+        budget,
+      });
+      if (gib > profile.capacity)
+        return status(
+          "exceeds",
+          "Weights exceed memory",
+          "Full weights exceed this profile. Choose a smaller version or use offloading.",
+        );
+      if (gib > budget)
+        return status(
+          "over",
+          "Over budget",
+          "Little room for the system and runtime. Try a smaller version.",
+        );
+      if (gib >= budget * 0.85)
+        return status(
+          "tight",
+          "Tight fit",
+          "Long contexts or other apps may exhaust memory.",
+        );
+      return status(
+        "fits",
+        "Likely fits",
+        "Estimate only. Context and other apps can change the fit.",
+      );
+    }
+    // End memory estimate helpers
+    const machineKey = "localface.machine.v1";
+    let profile = defaultMachine,
+      savedProfile = false,
+      sessionOnly = false;
+    try {
+      const stored = JSON.parse(localStorage.getItem(machineKey));
+      if (validMachine(stored)) {
+        profile = stored;
+        savedProfile = true;
+      }
+    } catch {}
+    function memoryLine(files) {
+      const result = estimateMemory(files, profile);
+      const box = el("div", "", "fit");
+      box.dataset.state = result.state;
+      const row = el("div", "", "row"),
+        change = el(
+          "button",
+          machineNames[profile.machine] +
+            " · " +
+            profile.capacity +
+            " GiB" +
+            (!savedProfile ? " example" : sessionOnly ? " (tab)" : ""),
+        );
+      change.type = "button";
+      change.title = "Change machine in Settings";
+      change.onclick = openSettings;
+      row.append(el("b", result.label, "grow"), change);
+      box.append(row);
+      if (result.size) {
+        const meter = el("div", "", "fitMeter"),
+          fill = el("div", "");
+        fill.style.width =
+          Math.min(100, (result.size / (1024 ** 3 * profile.capacity)) * 100) +
+          "%";
+        const mark = el("i", "");
+        mark.style.left = (result.budget / profile.capacity) * 100 + "%";
+        meter.append(fill, mark);
+        box.append(
+          meter,
+          el(
+            "div",
+            bytes(result.size) + " weights · " + result.budget + " GiB budget",
+          ),
+        );
+      }
+      box.append(el("div", result.reason));
+      return box;
+    }
+    function updateMemory() {
+      const pane = $("memoryHint");
+      pane.replaceChildren();
+      if (editing || val("kind") === "runtime") return;
+      const mode = $("source").selectedIndex;
+      if (mode === 2) return;
+      let files = [];
+      if (mode === 3) files = uploads;
+      else if (mode === 0 && preview) files = checked();
+      else if (mode === 0 ? sourcePlan?.url : val("url"))
+        files = [{ name: val("filename") }];
+      if (files.length) pane.append(memoryLine(files));
+    }
+    function readMachine() {
+      return {
+        machine: val("machine"),
+        capacity: Number(
+          val("capacity") === "custom" ? val("customRam") : val("capacity"),
+        ),
+      };
+    }
+    function showBudget() {
+      $("customRow").hidden = val("capacity") !== "custom";
+      $("customRam").disabled = $("customRow").hidden;
+      const draft = readMachine();
+      const { budget, system, runtime } = memoryBudget(draft);
+      $("budget").textContent = validMachine(draft)
+        ? budget + " GiB for weights"
+        : "Enter a whole number from 1 to 8192";
+      $("allowance").textContent =
+        "Allows " +
+        system +
+        " GiB for " +
+        (draft.machine === "gpu" ? "display and driver" : "system and apps") +
+        " and " +
+        runtime +
+        " GiB for runtime and context. Long contexts, larger batches, draft models and vision can need more.";
+    }
+    function openSettings() {
+      $("machine").value = profile.machine;
+      $("capacity").value = profile.capacity;
+      if (!val("capacity")) $("capacity").value = "custom";
+      $("customRam").value = profile.capacity;
+      $("profileNote").textContent = !savedProfile
+        ? "Starts with an example. No hardware is detected."
+        : sessionOnly
+          ? "Storage unavailable. Applies to this tab only."
+          : "Saved in this browser only.";
+      showBudget();
+      $("settings").showModal();
+    }
+    $("settingsButton").onclick = openSettings;
+    $("closeSettings").onclick = () => $("settings").close();
+    $("machineForm").oninput = showBudget;
+    $("machineForm").onsubmit = (e) => {
+      e.preventDefault();
+      const next = readMachine();
+      if (!validMachine(next)) return;
+      profile = next;
+      savedProfile = true;
+      try {
+        localStorage.setItem(machineKey, JSON.stringify(profile));
+        sessionOnly = false;
+      } catch {
+        sessionOnly = true;
+      }
+      $("settings").close();
+      render();
+      if ($("modal").open) updateMemory();
+    };
     for (let i = 0; i < 42; i++) {
       const path = document.createElementNS(
         "http://www.w3.org/2000/svg",
@@ -1547,6 +1987,7 @@
         " selected · " +
         bytes(total) +
         (skipped ? " · " + skipped + " skipped" : "");
+      updateMemory();
       $("manifest").hidden = !uploads.length;
       $("fileList").replaceChildren(
         ...uploads
@@ -2169,7 +2610,11 @@
       $("draft").value = m?.draft || "";
       setLinks();
     }
-    $("kind").onchange = setLinks;
+    $("kind").onchange = () => {
+      setLinks();
+      updateMemory();
+    };
+    $("url").oninput = updateMemory;
     function options() {
       const kind = val("kind");
       const runtimes = $("links").hidden
@@ -2196,7 +2641,10 @@
           val("kind") === "runtime" ? [] : ["Runtime-sherpa-onnx-1.13.8"],
       });
     }
-    $("preset").onchange = loadPackage;
+    $("preset").onchange = () => {
+      loadPackage();
+      updateMemory();
+    };
     api("packages")
       .then((list) => {
         packages = list;
@@ -2307,7 +2755,10 @@
           info.append(connect);
         }
         d.append(info);
-        if (!isEngine(m)) detailsFor(m, d);
+        if (!isEngine(m)) {
+          d.append(memoryLine(m.files));
+          detailsFor(m, d);
+        }
         linked(m, d);
         for (const f of m.files) {
           const row = el("div", "", "file"),
@@ -2397,6 +2848,7 @@
       }
     }
     function source() {
+      updateMemory();
       $("error").textContent = "";
       let i = $("source").selectedIndex;
       $("hf").hidden = i !== 0;
@@ -2670,6 +3122,7 @@
     }
     function updateEstimate() {
       if (!quick()) return;
+      updateMemory();
       $("submit").disabled = busy || !ready();
       const list = preview ? checked() : [];
       const direct = sourcePlan?.url;

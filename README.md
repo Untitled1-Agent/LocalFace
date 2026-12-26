@@ -26,6 +26,14 @@ Bookmark one consistent address, including its port. LocalFace uses a host-bound
 
 The hidden `.localface-sessions` directory contains signed expiry records for random device tokens. It is excluded from the library and download endpoints. Discarded sessions can leave small stale records. To revoke all browsers and clear them, stop LocalFace, delete only this directory from the model share, then restart. Keep SMB writes limited to trusted users.
 
+## Check model fit
+
+Use **Settings** to choose the machine running the model. Select Apple silicon unified memory, system RAM for CPU inference, or VRAM for one dedicated GPU. Pick a preset or enter a custom size in GiB. The initial 32 GiB Apple silicon profile is an example. LocalFace does not detect your hardware. Your choice stays in this browser for this server address, or in this tab if browser storage is unavailable.
+
+The estimate updates when you choose files or a version and appears again in model details. Select the profile there to change it without losing your selection. LocalFace sums known weight sizes, including numbered shards and a selected GGUF projector. Multiple alternatives, incomplete sets, archives and direct links without a known size show **Fit unknown**. Downloads are always allowed regardless of this estimate.
+
+The weight budget sets aside 4 GiB for system RAM or unified memory, or 1 GiB for GPU overhead, plus 2 GiB for the runtime and context. **Likely fits** means the weights take less than 85% of that budget. **Tight fit** covers 85% through 100%. **Over budget** leaves less than the estimated overhead. **Weights exceed memory** means the weight files alone exceed the selected capacity. Actual needs depend on how the runtime loads the model, context length, concurrent requests, draft models and other apps. Partial GPU offloading can change the result. The NAS free-space check is separate.
+
 ## Fill your library
 
 Choose **Add model** and paste a public Hugging Face model URL, `owner/model`, or a direct HTTPS file link. Review the folder, selected files and size, then choose **Download to NAS**. Pasting only requests repository metadata. For a direct link, LocalFace checks the file size during the download. The source menu also offers device uploads, packages and SMB instructions.
