@@ -80,9 +80,19 @@ For a [Diffusers pipeline](https://huggingface.co/docs/diffusers/using-diffusers
 Open **Runtimes → Runtime updates**. Sign in and choose **Check now** to check all supported engines and download eligible updates, or **Enable daily checks** to repeat this automatically. Daily checks start on the next minute tick if due and run 24 hours after the last completed check. A busy import defers the scheduled check. A manual check during a transfer gives a retry message.
 
 - LocalFace checks the official GitHub releases for [Splash](https://github.com/incoai/splash/releases), [oMLX](https://github.com/jundot/omlx/releases), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases) and [llama.cpp](https://github.com/ggml-org/llama.cpp/releases). It reads the latest release, or the highest stable version among sherpa-onnx’s six recent releases to exclude nightly builds and model bundles. The panel reports skipped builds, including prereleases, unfamiliar asset names and missing digests. ComfyUI Desktop remains a manual preset.
-- Each eligible Apple silicon package must be newer than the bundled preset, at most 1 GiB and match the official asset URL, byte count and SHA-256. LocalFace stages it in a new versioned folder under the usual storage checks. Existing versions stay in place. After three newer version folders per engine, archive an older update outside the share to allow another. Nothing gets removed automatically.
+- Each eligible Apple silicon package must be newer than the bundled preset, at most 1 GiB and match the official asset URL, byte count and SHA-256. LocalFace stages it in a new versioned folder under the usual storage checks. Updates continue regardless of how many versions you already have. Check available disk space regularly. Without paired Studio reports, older packages accumulate.
 - The panel shows the latest check, release link and checksum when available. This verifies the transferred bytes at check time. Test the new runtime on your Mac before switching. LocalFace never executes packages or changes existing model links. Keep your working version as a fallback. Clients should independently validate each candidate against official metadata before using it, even when a folder name matches.
 - Daily checks default to off. The signed setting and last report live in the hidden `.localface-updates` file. Rotating the admin key invalidates the saved setting at restart. Re-enable it if desired.
+
+### Protect working versions with Studio
+
+In **Runtimes → Runtime updates**, select **Pair Studio**. Copy the token into Studio settings on one Mac. Use a separate token for each Mac. It can report successful runtime versions only. It cannot change settings, import files or run a cleanup. **Revoke** removes a pairing and releases its version protections. Use a trusted LAN, as HTTP carries the pairing token in clear text.
+
+Choose **Keep two** (default) or **Keep one** working version per engine and task. After every paired device has reported a recognized success, successful release checks can retire old automatic downloads of that engine. LocalFace protects the newest version and the combined working versions across all paired Macs. For an engine a paired Mac has never successfully used, the newest one or two prior updates remain as fallbacks. Stale or unpaired Macs do not send new information, so pair each Mac before relying on its history.
+
+Only packages recorded during a verified automatic or **Check now** download by this release are managed. Presets, older untracked folders, manually imported files, SMB additions, edited packages, model links and offline kits are excluded. An unreadable card, unverified newest folder or invalid retention state can pause cleanup without blocking downloads. LocalFace checks file identity, metadata and checksums before retiring a package. Avoid editing runtime folders during checks. Interrupted retirement can leave a hidden `.localface-retire-*` folder to inspect manually.
+
+The signed `.localface-retention` file stores download provenance, preferences, hashed device credentials and the last two successes per device, engine and task. Rotating the admin key invalidates this file. With the container stopped, archive the invalid file outside the share before pairing again. Existing packages become unmanaged. No model names, prompts or outputs are required.
 
 ## Build an offline Mac kit
 
@@ -162,8 +172,12 @@ Use the URL returned in each file's `url` field, prefixed with the server addres
 | Method and route | Purpose |
 | --- | --- |
 | GET /api/models | List model directories with file URLs, optional search via q |
-| GET /api/updates | Daily setting, check time, running status and last results |
-| POST /api/updates | Admin only. Send `{"enabled":true}` or `{"enabled":false}` to configure the schedule, or `{"check":true}` to start a check and save eligible packages |
+| GET /api/updates | Daily setting, retention count, paired count, check time, running status and last results |
+| POST /api/updates | Admin only. Send `{"enabled":true}` or `{"enabled":false}` to configure the schedule, or `{"check":true}` to start a check and save eligible packages. Set `{"keep":1}` or `{"keep":2}` separately |
+| POST /api/runtime-pair | Admin only. Send `{"name":"Studio"}` to issue a token displayed once. Up to 16 pairings |
+| POST /api/runtime-devices | Admin only. Send `{}` to see device IDs and last success times |
+| POST /api/runtime-revoke | Admin only. Send `{"device":"ID"}` |
+| POST /api/runtime-report | Send the scoped `X-LocalFace-Runtime` token with `{"seq":1,"results":[{"mode":"chat","id":"Runtime-Splash-1.9.0","sha":"<64 lowercase hex characters>"}]}`. Up to 64 successes in chronological order, 16 KiB total. Increment the sequence per batch. Retrying an identical batch returns its acknowledgement. Unknown versions are counted under `ignored`. Older servers without this endpoint require an upgrade |
 | GET /api/packages | Optional Apple silicon presets |
 | GET /api/guide?id=ID&runtime=RUNTIME&draft=1 | Local setup steps for the selected linked folders |
 | GET /restore.sh?id=ID&runtime=RUNTIME&draft=1 | Download a transfer script. Omit runtime or draft to skip them |

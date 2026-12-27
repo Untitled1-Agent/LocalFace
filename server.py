@@ -15,6 +15,7 @@ import shlex
 import shutil
 import socket
 import ssl
+import stat
 import threading
 import time
 from collections import Counter
@@ -1225,6 +1226,12 @@ def download(data, *, release=None):
             )
             if folder.exists():
                 raise ValueError("Destination appeared during import")
+            if release:
+                try:
+                    mark_download(stage, data["id"], release)
+                except (ValueError, OSError):
+                    # An untracked download is always retained.
+                    pass
             stage.rename(folder)
         finally:
             if stage.exists():
@@ -1249,7 +1256,340 @@ def download(data, *, release=None):
 
 # The share may be editable over SMB. Only signed state can enable scheduled
 # network access. No URLs, filenames or digests are taken from this state.
-UPDATE_LIMIT = 3
+# The share is also editable over SMB. Separate signed state lets a broken
+# pairing file disable cleanup without interrupting downloads.
+POLICY_LOCK = threading.RLock()
+REPORT_MODES = ("chat", "vision", "stt", "tts", "image", "video")
+POLICY_FILE = ".localface-retention"
+
+
+def signed_record(data, context):
+    payload = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+    return (
+        hmac.digest(KEY.encode(), context + payload, "sha256").hex().encode()
+        + b"\n"
+        + payload
+    )
+
+
+def load_policy():
+    path = ROOT / POLICY_FILE
+    try:
+        if path.is_symlink():
+            raise ValueError()
+        if not path.exists():
+            return dict(keep=2, devices={}, managed={})
+        if not path.is_file() or path.stat().st_size > 4 * 1024**2:
+            raise ValueError()
+        blob = path.read_bytes()
+        data = json.loads(blob.split(b"\n", 1)[1])
+        if hmac.compare_digest(signed_record(data, b"retention:"), blob):
+            return data
+    except (OSError, ValueError, TypeError, IndexError, RecursionError):
+        pass
+    raise ValueError(
+        "Retention state could not be verified. Cleanup paused. Check the share and admin key."
+    )
+
+
+def store_policy(policy):
+    data = signed_record(policy, b"retention:")
+    if len(data) > 4 * 1024**2:
+        raise ValueError("Retention state is full. Cleanup paused.")
+    tmp = ROOT / (".localface-policy-" + secrets.token_hex(12))
+    try:
+        with tmp.open("xb") as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        tmp.replace(ROOT / POLICY_FILE)
+    except OSError as exc:
+        raise ValueError(
+            "Cannot save runtime policy. Check the share permissions and space."
+        ) from exc
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def device_action(action, data):
+    with POLICY_LOCK:
+        policy = load_policy()
+        devices = policy["devices"]
+        if action == "runtime-pair":
+            name = data.get("name", "Studio")
+            if (
+                not isinstance(name, str)
+                or not name.strip()
+                or not name.isprintable()
+                or len(name) > 48
+                or set(data) - {"name"}
+            ):
+                raise ValueError("Choose a short device label.")
+            if len(devices) >= 16:
+                raise ValueError("Remove an unused pairing first.")
+            token = "lf_rt_" + secrets.token_urlsafe(32)
+            device = secrets.token_hex(12)
+            devices[device] = dict(
+                name=name,
+                digest=hashlib.sha256(token.encode()).hexdigest(),
+                last=0,
+                seq=0,
+                working={},
+            )
+            store_policy(policy)
+            return dict(token=token, device=device)
+        if action == "runtime-revoke":
+            if data.get("device") not in devices:
+                raise ValueError("Pairing not found.")
+            del devices[data["device"]]
+            store_policy(policy)
+        return dict(
+            devices=[
+                dict(device=key, name=value["name"], last=value["last"])
+                for key, value in devices.items()
+            ]
+        )
+
+
+def accept_report(token, data):
+    if not re.fullmatch(r"lf_rt_[a-zA-Z0-9_-]{43}", token):
+        raise PermissionError()
+    with POLICY_LOCK:
+        state = load_policy()
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        match = next(
+            (
+                (key, device)
+                for key, device in state["devices"].items()
+                if hmac.compare_digest(device["digest"], digest)
+            ),
+            None,
+        )
+        if not match:
+            raise PermissionError()
+        key, device = match
+        if (
+            not isinstance(data, dict)
+            or set(data) != {"seq", "results"}
+            or type(data["seq"]) is not int
+            or not 1 <= data["seq"] < 2**53
+            or not isinstance(data["results"], list)
+            or not 1 <= len(data["results"]) <= 64
+        ):
+            raise ValueError(
+                "Send one to 64 successful runtime records and a sequence number."
+            )
+        fingerprint = hashlib.sha256(
+            json.dumps(data, sort_keys=True).encode()
+        ).hexdigest()
+        ack = dict(
+            ok=True,
+            device=key,
+            keep=state["keep"],
+            seq=data["seq"],
+            ignored=device.get("ignored", 0),
+        )
+        if data["seq"] <= device["seq"]:
+            if device.get("receipt") == fingerprint:
+                return ack
+            raise ValueError("Stale Studio report. Send the latest successful runs.")
+        ignored = 0
+        for row in data["results"]:
+            if (
+                not isinstance(row, dict)
+                or set(row) != {"mode", "id", "sha"}
+                or row["mode"] not in REPORT_MODES
+            ):
+                raise ValueError(
+                    "Send successful runtime identifiers, tasks and checksums only."
+                )
+            name = row["id"]
+            family, _ = releases.identify(name)
+            known = (
+                PACKAGES.get(name)
+                or state["managed"].get(name)
+                or next(
+                    (
+                        r
+                        for r in UPDATES["results"]
+                        if r.get("id") == name and not r.get("skipped")
+                    ),
+                    None,
+                )
+            )
+            if not isinstance(row["sha"], str) or not re.fullmatch(
+                "[a-f0-9]{64}", row["sha"]
+            ):
+                raise ValueError("Invalid runtime checksum.")
+            if not known:
+                ignored += 1
+                continue
+            if known["sha"] != row["sha"]:
+                raise ValueError(
+                    "Unknown runtime or checksum. Check releases on LocalFace first."
+                )
+            task = family + "/" + row["mode"]
+            history = device["working"].get(task, [])
+            device["working"][task] = ([row] + [r for r in history if r["id"] != name])[
+                :2
+            ]
+        if ignored < len(data["results"]):
+            device["last"] = int(time.time())
+        device.update(seq=data["seq"], receipt=fingerprint, ignored=ignored)
+        ack.update(ignored=ignored)
+        store_policy(state)
+        return ack
+
+
+def mark_download(stage, name, spec):
+    # Capture the exact files before publication. No retroactive ownership
+    # based on a matching folder name, even for an identical manual import.
+    stats = managed_stats(stage, spec["name"])
+    with POLICY_LOCK:
+        state = load_policy()
+        state["managed"][name] = dict(file=spec["name"], sha=spec["sha"], stats=stats)
+        store_policy(state)
+
+
+def managed_stats(folder, filename):
+    if folder.is_symlink() or set(os.listdir(folder)) != {filename, ".localface.json"}:
+        raise ValueError("Runtime folder changed.")
+    entries = []
+    for path in (folder / filename, folder / ".localface.json"):
+        st = path.lstat()
+        if (
+            not stat.S_ISREG(st.st_mode)
+            or st.st_nlink != 1
+            or (path.name == ".localface.json" and st.st_size >= CARD_LIMIT)
+        ):
+            raise ValueError("Unexpected runtime file.")
+        entries.append([st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns])
+    entries.append(
+        hashlib.sha256((folder / ".localface.json").read_bytes()).hexdigest()
+    )
+    return entries
+
+
+def references():
+    groups = []
+    for folder in sorted(ROOT.iterdir(), key=lambda p: p.name.lower()):
+        if folder.name.startswith(".") or folder.is_symlink() or not folder.is_dir():
+            continue
+        meta = read_card(folder)
+        opts = settings(meta)
+        groups.append(
+            dict(
+                id=folder.name,
+                kind=opts.get(
+                    "kind", generation_kind(meta.get("tags")) or classify(folder.name)
+                ),
+                runtimes=opts.get("runtimes"),
+                draft=opts.get("draft"),
+            )
+        )
+    return {
+        link for item in resolved(groups) for link in [*item["runtimes"], item["draft"]]
+    }
+
+
+def retire(name, record):
+    # Move the folder out of the public namespace before hashing. Never
+    # recursively delete an SMB folder or remove an unexpected entry.
+    folder = safe(name)
+    file = record["file"]
+    if managed_stats(folder, file) != record["stats"]:
+        return False
+    quarantine = ROOT / (".localface-retire-" + secrets.token_hex(12))
+    folder.rename(quarantine)
+    try:
+        if managed_stats(quarantine, file) != record["stats"]:
+            return False
+        with (quarantine / file).open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != record["sha"]:
+                return False
+        if name in references() or managed_stats(quarantine, file) != record["stats"]:
+            return False
+        descriptor = os.open(quarantine, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            for index, child in enumerate((file, ".localface.json")):
+                st = os.stat(child, dir_fd=descriptor, follow_symlinks=False)
+                if [st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns] != record[
+                    "stats"
+                ][index]:
+                    return False
+                os.unlink(child, dir_fd=descriptor)
+        finally:
+            os.close(descriptor)
+        quarantine.rmdir()
+        return True
+    finally:
+        if quarantine.exists() and not folder.exists():
+            quarantine.rename(folder)
+
+
+def rotate(family, latest):
+    with POLICY_LOCK, EDIT_LOCK:
+        state = load_policy()
+        devices = state["devices"].values()
+        if not devices or any(not d["last"] for d in devices):
+            return 0
+        managed = state["managed"]
+        # Never rely on a manually supplied or replaced newest folder as a
+        # recovery point for deleting earlier packages.
+        if latest not in managed:
+            return 0
+        newest = managed[latest]
+
+        def available():
+            return managed_stats(safe(latest), newest["file"]) == newest["stats"]
+
+        if not available():
+            return 0
+        candidates = [
+            name
+            for name in managed
+            if name not in PACKAGES
+            and name.startswith("Runtime-" + family + "-")
+            and releases.newer(latest, name)
+            and (ROOT / name).is_dir()
+        ]
+        keep = state["keep"]
+        protected = references()
+        for device in devices:
+            histories = [
+                history
+                for task, history in device["working"].items()
+                if task.startswith(family + "/")
+            ]
+            if not histories:
+
+                def order(name):
+                    return tuple(
+                        map(
+                            int, releases.identify(name)[1].removeprefix("b").split(".")
+                        )
+                    )
+
+                protected.update(sorted(candidates, key=order, reverse=True)[:keep])
+            for history in histories:
+                protected.update(row["id"] for row in history[:keep])
+        count = 0
+        for name in candidates:
+            if name in protected:
+                continue
+            if not available():
+                break
+            try:
+                if retire(name, managed[name]):
+                    count += 1
+                    del managed[name]
+            except (OSError, ValueError):
+                continue
+        if count:
+            store_policy(state)
+        return count
+
+
 UPDATE_MUTEX = threading.RLock()
 UPDATES = dict(enabled=False, checked=0, results=[], running=False)
 
@@ -1300,7 +1640,14 @@ def save_updates(**changes):
 
 def update_status():
     with UPDATE_MUTEX:
-        return {**UPDATES, "limit": UPDATE_LIMIT}
+        result = dict(UPDATES, keep=2, paired=0)
+    try:
+        with POLICY_LOCK:
+            policy = load_policy()
+            result.update(keep=policy["keep"], paired=len(policy["devices"]))
+    except ValueError as exc:
+        result.update(warning=str(exc))
+    return result
 
 
 def check_family(family, result):
@@ -1324,17 +1671,6 @@ def check_family(family, result):
                     "Checksum mismatch in existing folder. Review it on the share."
                 )
         return "Already saved · SHA-256 verified."
-    others = 0
-    for folder in ROOT.glob(prefix + "*"):
-        try:
-            if releases.newer(folder.name, base):
-                others += 1
-        except ValueError:
-            continue
-    if others >= UPDATE_LIMIT:
-        raise ValueError(
-            "Three newer versions retained. Archive an older update outside this share to make room."
-        )
     data = dict(
         id=name,
         filename=spec["name"],
@@ -1357,6 +1693,20 @@ def run_updates():
             result = dict(family=family)
             try:
                 result["message"] = check_family(family, result)
+                if releases.newer(
+                    result["id"],
+                    next(
+                        k for k in PACKAGES if k.startswith("Runtime-" + family + "-")
+                    ),
+                ):
+                    try:
+                        removed = rotate(family, result["id"])
+                        if removed:
+                            result["message"] += f" Retired {removed} older update(s)."
+                    except Exception:
+                        result["message"] += (
+                            " Cleanup paused. Check metadata and retention settings."
+                        )
             except Exception as exc:
                 result["message"] = (
                     str(exc)
@@ -2107,6 +2457,34 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/hf/"):
             return self.hub_request(urlsplit(self.path))
         global TASK
+        if self.path == "/api/runtime-report":
+            try:
+                if (
+                    self.headers.get("Transfer-Encoding")
+                    or len(self.headers.get_all("Content-Length", [])) != 1
+                    or len(self.headers.get_all("X-LocalFace-Runtime", [])) != 1
+                ):
+                    raise PermissionError()
+                length = int(self.headers["Content-Length"])
+                if not 0 < length <= 16384:
+                    raise ValueError("Limit reports to 16 KiB.")
+                return self.send(
+                    accept_report(
+                        self.headers["X-LocalFace-Runtime"],
+                        json.loads(self.rfile.read(length)),
+                    )
+                )
+            except PermissionError:
+                return self.send({"error": "Pair Studio under Runtime updates."}, 403)
+            except (TypeError, ValueError, RecursionError) as exc:
+                return self.send(
+                    {
+                        "error": str(exc)
+                        if isinstance(exc, ValueError)
+                        else "Invalid runtime report."
+                    },
+                    400,
+                )
         if self.path.startswith(BROWSER):
             host = self.headers.get("Host", "")
             if (
@@ -2172,7 +2550,24 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length < 1024 * 1024:
                 raise ValueError("Invalid request length")
             data = json.loads(self.rfile.read(length))
+            if self.path in (
+                "/api/runtime-pair",
+                "/api/runtime-revoke",
+                "/api/runtime-devices",
+            ):
+                return self.send(device_action(self.path[5:], data))
             if self.path == "/api/updates":
+                if (
+                    isinstance(data, dict)
+                    and set(data) == {"keep"}
+                    and type(data["keep"]) is int
+                    and data["keep"] in (1, 2)
+                ):
+                    with POLICY_LOCK:
+                        state = load_policy()
+                        state["keep"] = data["keep"]
+                        store_policy(state)
+                    return self.send(update_status())
                 if (
                     isinstance(data, dict)
                     and list(data) == ["enabled"]

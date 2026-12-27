@@ -1145,6 +1145,25 @@
     #runtimeUpdates summary {
       padding: 16px 20px;
     }
+    #pairSecret {
+      background: white;
+      border: 1px solid #c0d8c8;
+      border-radius: 12px;
+      padding: 12px;
+      margin: 12px 0;
+    }
+    #pairValue {
+      width: 100%;
+      margin: 8px 0;
+      font: 13px monospace;
+    }
+    #pairedDevices .row {
+      border-top: 1px solid #dfe8df;
+      padding: 10px 0;
+    }
+    #pairError {
+      color: #9e3621;
+    }
     #runtimeUpdates .updateBody {
       padding: 0 20px 16px;
       font-size: 14px;
@@ -1277,13 +1296,47 @@
         </div>
       </summary>
       <div class="updateBody">
-        Check official releases and save newer stable packages to this NAS. Keep
-        existing versions and up to three updates per engine. Nothing runs
-        automatically. Verify compatibility on your Mac before switching.
+        Keep the latest stable Apple silicon packages on this NAS. New versions
+        stay separate from the ones you use. Nothing runs on the NAS.
         <p class="row">
           <button id="checkUpdates" class="primary">Check now</button
           ><button id="dailyUpdates" disabled>Enable daily checks</button>
         </p>
+        <div class="row">
+          <label for="keepWorking">Working versions per task</label>
+          <select id="keepWorking" disabled>
+            <option value="2">Keep two</option>
+            <option value="1">Keep one</option>
+          </select>
+        </div>
+        <p>
+          Pair Studio to report successful runtime versions only. After all
+          paired Macs report, successful checks can remove older automatic
+          downloads. The newest release, working versions, presets, manual files
+          and model links stay protected.
+        </p>
+        <div class="row">
+          <button id="pairStudio">Pair Studio</button
+          ><span id="deviceCount"></span>
+        </div>
+        <div id="pairSecret" hidden>
+          <label for="pairValue"
+            >Paste this token into Studio settings. It appears only once and can
+            report successful runs only.</label
+          >
+          <input
+            readonly
+            id="pairValue"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <div class="row">
+            <button id="copyPair">Copy token</button
+            ><button id="donePair">Done</button>
+          </div>
+        </div>
+        <div id="pairError" role="alert"></div>
+        <div id="pairedDevices"></div>
         <div id="updateError" role="alert"></div>
         <div id="updateResults"></div>
       </div>
@@ -1977,6 +2030,11 @@
       lastFolder = "";
     const browser = "/api/localface/";
     function setUser(state) {
+      if (!state) {
+        hideToken();
+        $("pairedDevices").replaceChildren();
+      } else if (!signed && section === "runtimes" && $("runtimeUpdates").open)
+        queueMicrotask(() => pairing());
       signed = state;
       $("accountText").textContent = state ? "Admin" : "Sign in";
       $("account").classList.toggle("signed", state);
@@ -2527,6 +2585,89 @@
       }
     };
 
+    function hideToken() {
+      $("pairValue").value = "";
+      $("pairSecret").hidden = true;
+      $("copyPair").textContent = "Copy token";
+    }
+    $("copyPair").onclick = async () => {
+      try {
+        await navigator.clipboard.writeText($("pairValue").value);
+        $("copyPair").textContent = "Copied";
+      } catch {
+        $("pairValue").focus();
+        $("pairValue").select();
+        $("copyPair").textContent = "Use ⌘C or Ctrl+C";
+      }
+    };
+    $("donePair").onclick = hideToken;
+    async function pairing(action = "devices", data = {}) {
+      if (!signed)
+        return manage(
+          () => pairing(action, data),
+          "Sign in to manage Studio pairings.",
+        );
+      $("pairStudio").disabled = true;
+      $("pairError").textContent = "";
+      try {
+        const result = await api("runtime-" + action, data);
+        if (!signed) return;
+        if (action === "pair") {
+          $("pairValue").value = result.token;
+          $("pairSecret").hidden = false;
+          $("pairValue").focus();
+          $("pairValue").select();
+          return await pairing();
+        }
+        const list = $("pairedDevices");
+        list.replaceChildren();
+        for (const entry of result.devices) {
+          const row = el("div", "", "row"),
+            label = el("div", "", "grow"),
+            remove = el("button", "Revoke");
+          label.append(
+            el("strong", entry.name + " · " + entry.device.slice(0, 6)),
+            el(
+              "div",
+              entry.last
+                ? "Last success " + new Date(entry.last * 1000).toLocaleString()
+                : "Waiting for a successful run",
+            ),
+          );
+          remove.onclick = () => {
+            if (
+              confirm(
+                "Revoke this Studio token? Its working versions will no longer be protected by this pairing.",
+              )
+            ) {
+              hideToken();
+              pairing("revoke", { device: entry.device });
+            }
+          };
+          row.append(label, remove);
+          list.append(row);
+        }
+        $("deviceCount").textContent = result.devices.length + " paired";
+      } catch (error) {
+        $("pairError").textContent = error.message;
+      } finally {
+        $("pairStudio").disabled = false;
+      }
+    }
+    $("pairStudio").onclick = () => {
+      if (!$("pairSecret").hidden) return $("pairValue").focus();
+      pairing("pair", { name: "Studio" });
+    };
+    $("keepWorking").onchange = () => {
+      const keep = Number(val("keepWorking"));
+      $("keepWorking").value = String(lastKeep);
+      updates({ keep });
+    };
+    let lastKeep = 2;
+    $("runtimeUpdates").ontoggle = () => {
+      if (!$("runtimeUpdates").open) hideToken();
+      else if (signed) pairing();
+    };
     let updateRequest = 0,
       updateTimer,
       daily = false,
@@ -2545,6 +2686,10 @@
         const info = await api("updates", action);
         if (token !== updateRequest) return;
         daily = info.enabled;
+        lastKeep = info.keep;
+        $("keepWorking").value = String(info.keep);
+        $("keepWorking").disabled = false;
+        $("deviceCount").textContent = info.paired + " paired";
         $("dailyUpdates").textContent = daily
           ? "Turn off daily checks"
           : "Enable daily checks";
@@ -2611,6 +2756,7 @@
       section = tab;
       $("runtimeUpdates").hidden = section !== "runtimes";
       if (section === "runtimes") updates();
+      else hideToken();
       $("search").value = "";
       $("category").value = "";
       $("category").hidden = section === "runtimes";

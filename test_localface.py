@@ -183,9 +183,96 @@ class Library(unittest.TestCase):
                 server.check_family(family, {})
             self.assertEqual((target / filename).read_bytes(), b"bad")
             target.rename(server.ROOT / "Runtime-Splash-1.9.1")
-            with patch.object(server, "UPDATE_LIMIT", 1):
-                with self.assertRaisesRegex(ValueError, "retained"):
-                    server.check_family(family, {})
+            for n in range(2, 7):
+                (server.ROOT / f"Runtime-Splash-1.9.{n}").mkdir()
+            self.assertIn("verified", server.check_family(family, {}))
+
+    def test_scoped_pairing(self):
+        headers = {"X-Admin-Key": server.KEY}
+        pair = "/api/runtime-pair"
+        self.assertEqual(self.get(pair, {}, {"name": "Desk"})[0], 403)
+        token = json.loads(self.get(pair, headers, {"name": "Desk"})[1])
+        self.assertNotIn(token["token"], (server.ROOT / server.POLICY_FILE).read_text())
+        self.assertNotIn(b"Desk", self.get("/api/updates")[1])
+        auth = {"X-LocalFace-Runtime": token["token"]}
+        self.assertEqual(self.get("/api/updates", auth, {"keep": 1})[0], 403)
+        self.assertEqual(self.get("/api/updates", headers, {"keep": 0})[0], 400)
+        self.assertEqual(self.get("/api/updates", headers, {"keep": 1})[0], 200)
+        rid = "Runtime-Splash-1.9.0"
+        result = dict(id=rid, sha=server.PACKAGES[rid]["sha"], mode="chat")
+        body = dict(seq=1, results=[result])
+        route = "/api/runtime-report"
+        for change in (
+            dict(seq=0),
+            dict(results=[]),
+            dict(results=[dict(result, sha="0" * 64)]),
+            dict(prompt="never"),
+            dict(results=[dict(result, model="never")]),
+        ):
+            self.assertEqual(self.get(route, auth, {**body, **change})[0], 400)
+        self.assertEqual(self.get(route, headers, body)[0], 403)
+        first = self.get(route, auth, body)
+        self.assertEqual(first[0], 200)
+        self.assertEqual(json.loads(first[1])["keep"], 1)
+        self.assertEqual(first, self.get(route, auth, body))
+        self.assertEqual(
+            self.get(route, auth, dict(seq=1, results=[dict(result, mode="vision")]))[
+                0
+            ],
+            400,
+        )
+        self.assertEqual(
+            self.get("/api/runtime-revoke", headers, {"device": token["device"]})[0],
+            200,
+        )
+        self.assertEqual(self.get(route, auth, body)[0], 403)
+
+    def test_retention(self):
+        def create(n, owned=True):
+            rid = f"Runtime-Splash-2.0.{n}"
+            name = f"splash-2.0.{n}-arm64-macos26.tar.gz"
+            spec = dict(
+                name=name, sha=server.hashlib.sha256(str(n).encode()).hexdigest()
+            )
+            folder = server.ROOT / rid
+            folder.mkdir()
+            (folder / name).write_text(str(n))
+            server.save_meta(folder, dict(kind="runtime"))
+            if owned:
+                server.mark_download(folder, rid, spec)
+            return dict(id=rid, sha=spec["sha"], mode="chat")
+
+        rows = [create(i, i != 3) for i in range(10)]
+
+        def rotate():
+            return server.rotate("Splash", rows[-1]["id"])
+
+        def folder(n):
+            return server.ROOT / rows[n]["id"]
+
+        server.save_meta(self.model, dict(runtimes=[rows[4]["id"]]))
+        (folder(5) / "README.md").write_text("extra")
+        (folder(6) / "splash-2.0.6-arm64-macos26.tar.gz").write_text("6")
+        server.save_meta(folder(7), dict(kind="runtime", title="Custom"))
+        self.assertEqual(rotate(), 0)
+        a, b = [server.device_action("runtime-pair", {})["token"] for _ in range(2)]
+        server.accept_report(a, dict(seq=1, results=rows[:3]))
+        self.assertEqual(rotate(), 0)
+        server.accept_report(b, dict(seq=1, results=[dict(rows[0], mode="vision")]))
+        self.assertEqual(rotate(), 1)  # Only unreferenced update 8
+        self.assertFalse(folder(8).exists())
+        self.assertTrue(all(folder(i).exists() for i in (*range(8), 9)))
+        self.get("/api/updates", {"X-Admin-Key": server.KEY}, {"keep": 1})
+        self.assertEqual(rotate(), 1)
+        self.assertFalse(folder(1).exists())
+        self.assertTrue(folder(0).exists())
+        self.assertTrue(folder(2).exists())
+        self.assertTrue(folder(9).exists())
+        server.accept_report(a, dict(seq=2, results=[rows[9]]))
+        (server.ROOT / server.POLICY_FILE).write_text('{"keep":1}')
+        with self.assertRaises(ValueError):
+            rotate()
+        self.assertTrue(folder(2).exists())
 
     def test_smb(self):
         (self.model / "partial.part").touch()
