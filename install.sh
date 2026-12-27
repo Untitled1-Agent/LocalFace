@@ -15,6 +15,60 @@ fetch_app() {
   tar xzf "$stage/src.tgz" -C "$stage" --strip-components=1
 }
 
+if [[ ${1:-} == --civitai ]]; then
+  # The container sees this private directory through its existing read-only bind.
+  set +x +a
+  mount=$(docker container inspect localface -f '{{range .Mounts}}{{if eq .Destination "/app"}}{{.Source}}{{end}}{{end}}')
+  [[ "$mount" == "$app/web" && -f "$mount/server.py" && ! -L "$app" && ! -L "$mount" ]] || {
+    echo 'Expected the original LocalFace application mount. Nothing changed.'; exit 1;
+  }
+  [[ $# -le 3 && ( $# -lt 3 || $3 == --remove ) ]] || {
+    echo 'Use --civitai [com|red|both] [--remove]. Never include a key in the command.'; exit 1;
+  }
+  domain=${2:-}
+  if [[ -z "$domain" ]]; then
+    echo 'Choose the only sites allowed to receive this key.'
+    IFS= read -r -p 'civitai.com (com), civitai.red (red), or both? ' domain </dev/tty
+  fi
+  case "$domain" in
+    com|red) sites=("$domain");;
+    both) sites=(com red);;
+    *) echo 'Choose com, red or both. Nothing changed.'; exit 1;;
+  esac
+  for site in "${sites[@]}"; do
+    dest="$mount/.civitai.$site.key"
+    [[ ! -L "$dest" && ( ! -e "$dest" || -f "$dest" ) ]] || {
+      echo 'Unexpected key file. Nothing changed.'; exit 1;
+    }
+  done
+  if [[ ${3:-} == --remove ]]; then
+    for site in "${sites[@]}"; do rm -f -- "$mount/.civitai.$site.key"; done
+    echo 'Removed local credentials. Revoke the API key at Civitai to invalidate it everywhere.'
+    exit 0
+  fi
+  echo 'Library admins can request downloads. Saved models and metadata are shared with LAN readers.'
+  echo 'Use a download-only API key where available. Never enter your password.'
+  unset civi_secret
+  IFS= read -r -s -p 'Civitai API key (hidden): ' civi_secret </dev/tty
+  echo
+  [[ "$civi_secret" =~ ^([A-Za-z0-9._~+/-]{8,})={0,2}$ && ${#BASH_REMATCH[1]} -le 1024 ]] || {
+    echo 'Invalid API key format. Nothing changed.'; exit 1;
+  }
+  tmp=
+  trap 'if [[ -n "$tmp" ]]; then rm -f -- "$tmp"; fi' EXIT
+  for site in "${sites[@]}"; do
+    tmp=$(mktemp "$mount/.civitai-key.XXXXXXXX")
+    builtin printf '%s' "$civi_secret" > "$tmp"
+    chmod 400 "$tmp"
+    chown 99:100 "$tmp"
+    mv -fT -- "$tmp" "$mount/.civitai.$site.key"
+    tmp=
+    echo "API key saved for civitai.$site. New requests use it immediately."
+  done
+  unset civi_secret
+  exit 0
+fi
+
 if [[ ${1:-} == --update ]]; then
   # Only refresh the application files in the original bind mount.
   mount=$(docker container inspect localface -f '{{range .Mounts}}{{if eq .Destination "/app"}}{{.Source}}{{end}}{{end}}')

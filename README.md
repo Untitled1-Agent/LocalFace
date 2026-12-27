@@ -61,7 +61,17 @@ License and openness are independent. Use an SPDX identifier or the exact custom
 
 ## Civitai
 
-Paste a public `https://civitai.com/models/123/name` page with an optional `?modelVersionId=456`, a `/model-versions/456` link or an `/api/download/models/456?fileId=789` link. Without a version, the preview starts with the first public version listed by Civitai. Change it in the version selector. With multiple matching weight files, select one. The download link filters `type=Model`, `format`, `size` and `fp` are respected. LocalFace checks that the preview is current before downloading and verifies the selected file's size and SHA-256. Only public model files with both values are supported. LocalFace never signs in to Civitai or retrieves restricted weights. Never paste credentials.
+Paste a model page from `civitai.com` or `civitai.red`, for example `https://civitai.com/models/123/name` with an optional `?modelVersionId=456`, a `/model-versions/456` link or an `/api/download/models/456?fileId=789` link. Without a version, the preview starts with the first public version listed by Civitai. Change it in the version selector. With multiple matching weight files, select one. The download link filters `type=Model`, `format`, `size` and `fp` are respected. LocalFace checks that the preview is current before downloading and verifies the selected file's size and SHA-256. Only public model files with both values are supported. Never paste credentials in a link.
+
+**Downloads that require an account.** Create an API key in your Civitai account settings. Use the narrowest permissions available for model downloads. On an existing NAS, update LocalFace first. Run this in the Unraid web console.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/install.sh | bash -s -- --civitai
+```
+
+Choose `com`, `red` or explicitly `both`, then paste the API key at the hidden prompt. For separate keys, run once per domain. Open **Admin → Civitai downloads** to see which sites have a key. The status shows presence only. Retry your model link to check access. LocalFace sends a bearer header on the first HTTPS request for each model, version and file on the selected site. Redirects and ordinary direct links receive no key. This supports sign-in requirements on published, downloadable public versions. Paid access, private versions and generation-only restrictions still apply. LocalFace never buys content.
+
+Run the command again to rotate a key. Append `com --remove`, `red --remove` or `both --remove` after `--civitai` to remove local access. Changes apply to new requests without restarting. Revoke a compromised key at Civitai. Keep the NAS appdata share and backups private. The original installer uses `appdata/localface/web/.civitai.com.key` and `.civitai.red.key`, readable by UID 99 (mode 0400). Other trusted processes with that UID and filesystem access can read them. Every LocalFace administrator can request downloads. LAN readers can access saved models and metadata.
 
 **Already have the file?** Choose **Upload file instead** in the preview or on a failed transfer. For a restricted download with public file metadata, choose **Upload this file**. Pick a copy you have permission to use. LocalFace keeps the selected folder, type, tags and runtime links. The server rechecks the public version and file ID, compares the byte count and SHA-256, then saves under the original filename. A mismatch leaves the library unchanged.
 
@@ -187,6 +197,7 @@ Use the URL returned in each file's `url` field, prefixed with the server addres
 | GET /restore.sh?id=ID&runtime=RUNTIME&draft=1 | Download a transfer script. Omit runtime or draft to skip them |
 | GET /sha256/ID/FILE | SHA-256 digest of one stored file |
 | GET /api/status | Inspect current or last import |
+| POST /api/civitai | Admin only. Send `{}` for `com` and `red` configuration booleans. Keys are managed in the console only |
 | POST /api/preview | Send repo to list available files and revision |
 | POST /api/import | Send id, repo, revision and files (array of paths), or id, url, filename and optional sha256 |
 | POST /api/edit | Send id and the fields to change |

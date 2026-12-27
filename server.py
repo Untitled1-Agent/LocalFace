@@ -16,6 +16,7 @@ import shutil
 import socket
 import ssl
 import stat
+import stat
 import threading
 import time
 from collections import Counter
@@ -697,8 +698,45 @@ def checksum(path, signature):
 
 
 CIVI = "https://civitai.com"
-CIVI_ACCESS = "Civitai requires public download access. Upload a file you have permission to use instead. Never paste credentials."
+CIVI_SITES = (CIVI, "https://civitai.red")
+CIVI_DIR = Path(__file__).resolve().parent
+CIVI_ROUTE = re.compile(
+    r"https://civitai\.(?:com|red)/api/(?:v1/(?:models|model-versions)/[1-9][0-9]*|download/models/[1-9][0-9]*\?fileId=[1-9][0-9]*)"
+)
+CIVI_ACCESS = "Civitai requires public download access or an authorized API key for this site. Check Admin. Upload a file you have permission to use instead. Never paste credentials."
 CIVI_LINK = "Paste a public Civitai model, version or download link without tokens or extra parameters."
+
+
+def civi_origin(raw):
+    host = urlsplit(raw).hostname
+    if not host or "https://" + host.removeprefix("www.") not in CIVI_SITES:
+        raise ValueError(CIVI_LINK)
+    return "https://" + host.removeprefix("www.")
+
+
+def civi_key(origin):
+    if origin not in CIVI_SITES:
+        raise ValueError(CIVI_LINK)
+    path = CIVI_DIR / ("." + urlsplit(origin).hostname + ".key")
+    try:
+        with os.fdopen(
+            os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb"
+        ) as f:
+            st = os.fstat(f.fileno())
+            if (
+                not stat.S_ISREG(st.st_mode)
+                or st.st_uid != os.getuid()
+                or stat.S_IMODE(st.st_mode) != 0o400
+                or st.st_nlink != 1
+                or st.st_size > 1027
+            ):
+                return ""
+            value = f.read(1028).removesuffix(b"\n")
+            if re.fullmatch(rb"[A-Za-z0-9._~+/-]{8,1024}={0,2}", value):
+                return value.decode("ascii")
+    except OSError:
+        pass
+    return ""
 
 
 def public_id(value):
@@ -711,7 +749,7 @@ def civi_source(raw):
     if (
         not isinstance(raw, str)
         or len(raw) > 2048
-        or not re.fullmatch(r"https://(?:www\.)?civitai\.com/[^#\\\s]+", raw)
+        or not re.fullmatch(r"https://(?:www\.)?civitai\.(?:com|red)/[^#\\\s]+", raw)
     ):
         raise ValueError(CIVI_LINK)
     u = urlsplit(raw)
@@ -748,20 +786,21 @@ def civi_source(raw):
 def civi_reference(raw):
     # A user-supplied link is a note, never evidence of origin. Keep IDs only.
     model, version, filters = civi_source(raw)
+    origin = civi_origin(raw)
     if model:
-        link = f"{CIVI}/models/{model}"
+        link = f"{origin}/models/{model}"
         if version:
             link += f"?modelVersionId={version}"
     else:
-        link = f"{CIVI}/model-versions/{version}"
+        link = f"{origin}/model-versions/{version}"
     if "fileId" in filters:
         link += ("&" if "?" in link else "?") + f"fileId={filters['fileId']}"
     return link
 
 
-def civi_api(endpoint):
+def civi_api(endpoint, origin=CIVI):
     try:
-        with upstream(CIVI + "/api/v1/" + endpoint) as response:
+        with upstream(origin + "/api/v1/" + endpoint, account=True) as response:
             result = json.loads(response.read(16 * 1024**2))
         if not isinstance(result, dict) or not result.get("id"):
             raise ValueError()
@@ -790,10 +829,14 @@ def civi_meta(record):
     # Rebuild an allowlisted record when reading untrusted SMB sidecars too.
     model = public_id(record["modelId"])
     version = public_id(record["versionId"])
+    site = record.get("site", CIVI)
+    if site not in CIVI_SITES:
+        raise ValueError(CIVI_LINK)
     result = dict(
+        site=site,
         modelId=model,
         versionId=version,
-        url=f"{CIVI}/models/{model}?modelVersionId={version}",
+        url=f"{site}/models/{model}?modelVersionId={version}",
         trainedWords=civi_list(record.get("trainedWords")),
     )
     for key in ("name", "creator", "version", "baseModel", "type", "license"):
@@ -815,10 +858,11 @@ def civi_meta(record):
 
 def civi_lookup(raw, *, for_upload=False):
     model_id, version_id, params = civi_source(raw)
-    version = civi_api(f"model-versions/{version_id}") if version_id else None
+    site = civi_origin(raw)
+    version = civi_api(f"model-versions/{version_id}", site) if version_id else None
     if not model_id:
         model_id = public_id(version["modelId"])
-    model = civi_api(f"models/{model_id}")
+    model = civi_api(f"models/{model_id}", site)
     if model.get("id") != model_id or model.get("availability") != "Public":
         raise ValueError(CIVI_ACCESS)
     versions = [
@@ -834,7 +878,7 @@ def civi_lookup(raw, *, for_upload=False):
         raise ValueError(CIVI_ACCESS)
     if not version_id:
         version_id = versions[0]["id"]
-        version = civi_api(f"model-versions/{version_id}")
+        version = civi_api(f"model-versions/{version_id}", site)
     if (
         version_id not in {v["id"] for v in versions}
         or version.get("id") != version_id
@@ -906,6 +950,7 @@ def civi_lookup(raw, *, for_upload=False):
     provenance = civi_meta(
         {
             **model,
+            "site": site,
             "modelId": model_id,
             "versionId": version_id,
             "version": version.get("name"),
@@ -974,10 +1019,16 @@ def civi_selection(data, *, for_upload=False):
     return info, file, source
 
 
-def upstream(url, *, official=False):
-    civitai = url.startswith(CIVI + "/")
+def upstream(url, *, official=False, account=False):
+    # Only constructed Civitai fetches opt in. Never infer authorization from a URL.
+    key = ""
+    if account:
+        if official or not CIVI_ROUTE.fullmatch(url):
+            raise ValueError(CIVI_LINK)
+        key = civi_key(civi_origin(url))
+    civitai = url.startswith(tuple(site + "/" for site in CIVI_SITES))
     # Connect to the checked public address, retaining TLS hostname verification.
-    for _ in range(8):
+    for hop in range(8):
         u = urlsplit(url)
         if (
             u.scheme != "https"
@@ -996,7 +1047,7 @@ def upstream(url, *, official=False):
             raise ValueError("Unexpected release redirect.")
         if (
             civitai
-            and u.hostname.endswith("civitai.com")
+            and u.hostname.endswith(("civitai.com", "civitai.red"))
             and u.path.startswith(("/login", "/auth", "/api/auth"))
         ):
             raise ValueError(CIVI_ACCESS)
@@ -1010,10 +1061,13 @@ def upstream(url, *, official=False):
         conn._create_connection = lambda *a, **k: socket.create_connection(
             (str(ips[0]), 443), timeout=90
         )
+        headers = {"User-Agent": "LocalFace/1", "Connection": "close"}
+        if key and hop == 0:
+            headers["Authorization"] = "Bearer " + key
         conn.request(
             "GET",
             u.path + ("?" + u.query if u.query else "") or "/",
-            headers={"User-Agent": "LocalFace/1", "Connection": "close"},
+            headers=headers,
         )
         res = conn.getresponse()
         if res.status == 200:
@@ -1027,6 +1081,8 @@ def upstream(url, *, official=False):
             raise ValueError(
                 f"Upstream HTTP {res.status}. Check the public URL or repository."
             )
+        if key and key in unquote(location):
+            raise ValueError(CIVI_ACCESS)
         url = urljoin(url, location)
     raise ValueError("Too many redirects")
 
@@ -1137,7 +1193,7 @@ def download(data, *, release=None):
             files = [
                 dict(
                     **file,
-                    url=f"{CIVI}/api/download/models/{source['versionId']}?fileId={file['id']}",
+                    url=f"{source['site']}/api/download/models/{source['versionId']}?fileId={file['id']}",
                 )
             ]
         elif repo:
@@ -1182,6 +1238,8 @@ def download(data, *, release=None):
                     (
                         upstream(f["url"], official=True)
                         if release
+                        else upstream(f["url"], account=True)
+                        if provenance
                         else upstream(f["url"])
                     ) as response,
                     ExitStack() as stack,
@@ -2646,6 +2704,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(check_space(data["bytes"]))
                 except StorageError as e:
                     return self.send({"error": str(e)}, 507)
+            if self.path == "/api/civitai":
+                if data != {}:
+                    raise ValueError("Configure Civitai access in the Unraid console.")
+                return self.send(
+                    {
+                        site.rsplit(".", 1)[1]: bool(civi_key(site))
+                        for site in CIVI_SITES
+                    }
+                )
             if self.path == "/api/preview":
                 if "civitai" in data:
                     return self.send(civi_lookup(data["civitai"], for_upload=True))
@@ -2693,7 +2760,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 safe(data["filename"])
                 host = (urlsplit(data["url"]).hostname or "").rstrip(".")
-                if host == "civitai.com" or host.endswith(".civitai.com"):
+                if re.search(r"(^|\.)civitai\.(com|red)$", host):
                     raise ValueError(
                         "Use Paste link for Civitai. Remove all credentials."
                     )

@@ -605,6 +605,18 @@
     footer a {
       white-space: nowrap;
     }
+    #sessionPanel details {
+      padding: 10px 12px;
+    }
+    #civiCommand {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      background: #fff;
+      border-radius: 8px;
+      padding: 10px;
+      font-size: 12px;
+      line-height: 1.55;
+    }
     pre {
       overflow: auto;
     }
@@ -1480,6 +1492,26 @@
     </form>
     <div id="sessionPanel" hidden>
       <p>You're signed in as the library administrator on this browser.</p>
+      <div class="provenance">
+        <strong>Civitai downloads</strong>
+        <small id="civiAccounts" role="status"></small>
+        <details>
+          <summary>Manage API keys</summary>
+          <p>
+            Run this in the Unraid web console. Choose com, red or both, then
+            enter your API key at the hidden prompt.
+          </p>
+          <pre id="civiCommand">
+curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/install.sh | bash -s -- --civitai</pre>
+          <button type="button" id="copyCivi">Copy setup command</button>
+          <small id="civiHint" role="status"></small>
+          <small
+            >Repeat to replace a key. Append <code>both --remove</code> to
+            disconnect both sites. Key presence does not confirm account
+            permissions. Saved files are visible to LAN readers.</small
+          >
+        </details>
+      </div>
       <button id="logout">Sign out</button>
     </div>
     <p role="alert" id="loginError"></p>
@@ -1603,7 +1635,8 @@
             aria-describedby="pasteHelp"
           />
           <small id="pasteHelp"
-            >Hugging Face, Civitai, owner/model or direct HTTPS file</small
+            >Hugging Face, Civitai (.com or .red), owner/model or direct HTTPS
+            file</small
           >
           <p id="planStatus" role="status"></p>
           <button type="button" id="preview" hidden>Retry</button>
@@ -2087,6 +2120,23 @@
       $("loginTitle").textContent = signed ? "This browser" : "Sign in";
       $("loginReason").textContent =
         reason || "Sign in to add models and edit the library.";
+      if (signed) {
+        const status = $("civiAccounts");
+        status.textContent = "Checking key settings…";
+        api("civitai", {})
+          .then((sites) => {
+            status.textContent = ["com", "red"]
+              .map(
+                (site) =>
+                  "civitai." +
+                  site +
+                  " · " +
+                  (sites[site] ? "Key configured" : "Public only"),
+              )
+              .join("  /  ");
+          })
+          .catch(() => (status.textContent = "Key settings unavailable."));
+      }
       $("login").showModal();
       (signed ? $("logout") : $("key")).focus();
     }
@@ -2846,6 +2896,27 @@
         node.scrollIntoView({ block: "start" });
       }
     }
+    async function copyText(copy, text, value, hint) {
+      try {
+        await navigator.clipboard.writeText(value);
+        copy.textContent = "Copied";
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const selection = getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        copy.textContent = "Selected";
+        hint.textContent = "Press ⌘C or Ctrl+C to copy the selection.";
+      }
+    }
+    $("copyCivi").onclick = () =>
+      copyText(
+        $("copyCivi"),
+        $("civiCommand"),
+        $("civiCommand").textContent.trim(),
+        $("civiHint"),
+      );
     const hubOrigin = location.origin + "/hf";
     function hubConnect(item) {
       const output = $("hubFields");
@@ -2857,21 +2928,7 @@
         text.tabIndex = 0;
         const copy = el("button", "Copy");
         copy.setAttribute("aria-label", "Copy " + title);
-        copy.onclick = async () => {
-          try {
-            await navigator.clipboard.writeText(value);
-            copy.textContent = "Copied";
-          } catch {
-            const range = document.createRange();
-            range.selectNodeContents(text);
-            const selection = getSelection();
-            selection.removeAllRanges();
-            selection.addRange(range);
-            copy.textContent = "Selected";
-            $("copyHint").textContent =
-              "Press ⌘C or Ctrl+C to copy the selection.";
-          }
-        };
+        copy.onclick = () => copyText(copy, text, value, $("copyHint"));
         row.append(text, copy);
         target.append(label, row);
       };
@@ -3551,14 +3608,14 @@
         }
         if (url.username || url.password || /[\\\x00-\x1f]/.test(input)) bad();
         const host = url.hostname.toLowerCase().replace(/\.$/, "");
-        if (host === "civitai.com" || host.endsWith(".civitai.com")) {
+        if (/(^|\.)civitai\.(com|red)$/.test(host)) {
           const error = () => {
             throw Error(
               "Paste a public Civitai model, version or download link without tokens or extra parameters.",
             );
           };
           if (
-            !["www.civitai.com", "civitai.com"].includes(host) ||
+            !/^(www\.)?civitai\.(com|red)$/.test(host) ||
             url.port ||
             !/^\/(models\/[1-9]\d*(?:\/[^/]+)?|(?:api\/download\/models|(?:api\/v1\/)?model-versions)\/[1-9]\d*)\/?$/.test(
               url.pathname,
@@ -3589,7 +3646,13 @@
             )
               error();
           }
-          return { civitai: "https://civitai.com" + url.pathname + url.search };
+          return {
+            civitai:
+              "https://" +
+              host.replace(/^www\./, "") +
+              url.pathname +
+              url.search,
+          };
         }
         if (
           ![
@@ -3923,7 +3986,7 @@
         (direct
           ? "Direct HTTPS"
           : preview?.civitai
-            ? "Civitai"
+            ? new URL(preview.civitai.url).hostname
             : "Hugging Face") +
         (["image", "video", "adapter"].includes(val("kind"))
           ? " · " + labels[val("kind")]
@@ -4019,7 +4082,8 @@
     $("civiVersion").onchange = () => {
       if (!preview?.civitai) return;
       $("repo").value =
-        "https://civitai.com/models/" +
+        new URL(preview.civitai.url).origin +
+        "/models/" +
         preview.civitai.modelId +
         "?modelVersionId=" +
         val("civiVersion");
@@ -4061,7 +4125,7 @@
           return;
         }
         $("planStatus").textContent = source.civitai
-          ? "Checking Civitai…"
+          ? "Checking " + new URL(source.civitai).hostname + "…"
           : "Checking Hugging Face…";
         const response = await api(
           "preview",
@@ -4300,7 +4364,9 @@
           } else {
             if (!val("url") || !val("filename"))
               throw Error("Enter a URL and filename");
-            if (/(^|\.)civitai\.com\.?$/i.test(new URL(val("url")).hostname))
+            if (
+              /(^|\.)civitai\.(com|red)\.?$/i.test(new URL(val("url")).hostname)
+            )
               throw Error(
                 "Use Paste link for public Civitai links without credentials.",
               );

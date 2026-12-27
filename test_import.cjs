@@ -146,3 +146,21 @@ for (const path of [
 ]) {
   assert.throws(() => modelSource("https://civitai.com/" + path), /tokens/);
 }
+for (const path of [
+  "models/123?modelVersionId=22",
+  "api/download/models/22?fileId=25",
+  "model-versions/22",
+]) {
+  const url = "https://civitai.red/" + path;
+  assert.deepEqual(modelSource(url), { civitai: url });
+  assert.deepEqual(modelSource("https://www.civitai.red/" + path), {
+    civitai: url,
+  });
+}
+for (const url of [
+  "https://civitai.red/models/2?token=sample",
+  "https://api.civitai.red/models/2",
+  "https://civitai.red/api/download/models/25?auth=sample",
+]) {
+  assert.throws(() => modelSource(url), /tokens/);
+}

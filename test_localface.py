@@ -44,9 +44,9 @@ class Library(unittest.TestCase):
         )
         try:
             with_connection.request(
-                "POST" if data else "GET",
+                "POST" if data is not None else "GET",
                 path,
-                json.dumps(data) if data else None,
+                json.dumps(data) if data is not None else None,
                 headers or {},
             )
             res = with_connection.getresponse()
@@ -485,6 +485,159 @@ class Library(unittest.TestCase):
         self.assertEqual(meta["license"], "Custom Research License")
         self.assertEqual(meta["openness"], "unknown")
 
+    def test_civi_key_scope(self):
+        resolve = server.socket.getaddrinfo
+
+        def addresses(host, *args, **kwargs):
+            if host == "127.0.0.1":
+                return resolve(host, *args, **kwargs)
+            return [(0, 0, 0, "", ("1.1.1.1", 443))]
+
+        admin = {"X-Admin-Key": server.KEY}
+        with (
+            tempfile.TemporaryDirectory() as work,
+            patch.object(server, "CIVI_DIR", Path(work)),
+            patch.object(
+                server.socket,
+                "getaddrinfo",
+                side_effect=addresses,
+            ),
+            patch.object(server.http.client, "HTTPSConnection") as https,
+        ):
+            com = Path(work) / ".civitai.com.key"
+            red = Path(work) / ".civitai.red.key"
+            token = secrets.token_urlsafe(24)
+            com.write_text(token)
+            com.chmod(0o400)
+            red.symlink_to(com)
+            self.assertEqual(self.get("/api/civitai", data={})[0], 403)
+            status, payload = self.get("/api/civitai", admin, {})
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(payload), dict(com=True, red=False))
+            self.assertEqual(
+                self.get("/api/civitai", admin, dict(key="example"))[0], 400
+            )
+            red.unlink()
+            red.write_text("invalid" + chr(10) + "header")
+            red.chmod(0o400)
+            self.assertEqual(server.civi_key("https://civitai.red"), "")
+            red.chmod(0o600)
+            red.write_text(secrets.token_urlsafe(24))
+            self.assertEqual(server.civi_key("https://civitai.red"), "")
+            red.chmod(0o400)
+            request = https.return_value.request
+            reply = https.return_value.getresponse.return_value
+            reply.status = 200
+            path = "/api/download/models/1?fileId=3"
+            server.upstream(server.CIVI + path)
+            self.assertNotIn("Authorization", request.call_args.kwargs["headers"])
+            for url in [
+                "https://example.org" + path,
+                "https://www.civitai.com" + path,
+                server.CIVI + path + "&token=example",
+                server.CIVI + "/api/v1/account",
+            ]:
+                with self.assertRaises(ValueError):
+                    server.upstream(url, account=True)
+            self.assertEqual(request.call_count, 1)
+            for site, secret in [
+                (server.CIVI, token),
+                ("https://civitai.red", red.read_text()),
+            ]:
+                for url in [
+                    site + path,
+                    site + "/api/v1/models/7",
+                    site + "/api/v1/model-versions/8",
+                ]:
+                    request.reset_mock()
+                    from unittest.mock import Mock
+
+                    first = Mock(status=302)
+                    second = Mock(status=307)
+                    first.getheader.return_value = site + path
+                    second.getheader.return_value = "https://cdn.example.org/file"
+                    https.return_value.getresponse.side_effect = [first, second, reply]
+                    server.upstream(url, account=True)
+                    calls = request.call_args_list
+                    self.assertEqual(len(calls), 3)
+                    self.assertEqual(
+                        calls[0].kwargs["headers"]["Authorization"], "Bearer " + secret
+                    )
+                    for redirected in calls[1:]:
+                        self.assertNotIn("Authorization", redirected.kwargs["headers"])
+                    self.assertNotIn(secret, calls[0].args[1])
+            https.return_value.getresponse.side_effect = None
+            com.unlink()
+            server.upstream(server.CIVI + path, account=True)
+            self.assertNotIn("Authorization", request.call_args.kwargs["headers"])
+            self.assertEqual(
+                json.loads(self.get("/api/civitai", admin, {})[1]),
+                dict(com=False, red=True),
+            )
+
+    def test_civi_red_site(self):
+        import hashlib
+
+        base = "https://civitai.red"
+        page = "https://www.civitai.red/models/22/name?modelVersionId=44"
+        self.assertEqual(
+            server.civi_reference(page), base + "/models/22?modelVersionId=44"
+        )
+        model = dict(
+            id=22,
+            name="Sample",
+            availability="Public",
+            type="Checkpoint",
+            modelVersions=[dict(id=44, availability="Public")],
+        )
+        version = dict(
+            id=44,
+            modelId=22,
+            status="Published",
+            files=[
+                dict(
+                    type="Model",
+                    id=5,
+                    name="model.safetensors",
+                    sizeKB=3 / 1024,
+                    hashes=dict(SHA256=hashlib.sha256(b"abc").hexdigest()),
+                )
+            ],
+        )
+        with patch.object(server, "upstream") as request:
+            response = request.return_value.__enter__.return_value
+            response.read.side_effect = [json.dumps(version), json.dumps(model)] * 2 + [
+                b"abc",
+                b"",
+            ]
+            response.getheader.side_effect = lambda k, *args: (
+                "3" if k == "Content-Length" else "application/octet-stream"
+            )
+            info = server.civi_lookup(page)
+            self.assertEqual(info["civitai"]["site"], base)
+            self.assertTrue(server.LOCK.acquire(False))
+            server.download(
+                dict(id="Red", civitai=page, revision=info["revision"], fileId=5)
+            )
+            self.assertEqual(server.TASK["state"], "complete")
+            for call in request.call_args_list:
+                self.assertTrue(call.args[0].startswith(base + "/api/"))
+                self.assertTrue(call.kwargs["account"])
+            self.assertEqual(
+                server.catalog("civitai.red")[0]["civitai"]["url"],
+                server.civi_reference(page),
+            )
+            self.assertEqual(
+                self.get(
+                    "/api/import",
+                    {"X-Admin-Key": server.KEY},
+                    dict(
+                        id="Other", url=base + "/api/download/models/44", filename="foo"
+                    ),
+                )[0],
+                400,
+            )
+
     def test_civi_filters(self):
         for raw in [
             "https://civitai.com/models/3?token=sample",
@@ -558,7 +711,8 @@ class Library(unittest.TestCase):
             description="<h1>untrusted</h1>",
         )
 
-        def metadata(endpoint):
+        def metadata(endpoint, site):
+            self.assertEqual(site, server.CIVI)
             self.assertIn(endpoint, ["model-versions/42", "models/1"])
             return model if endpoint == "models/1" else version
 
@@ -610,7 +764,7 @@ class Library(unittest.TestCase):
             self.assertTrue(server.LOCK.acquire(False))
             server.download(data)
             request.assert_called_with(
-                server.CIVI + "/api/download/models/42?fileId=21"
+                server.CIVI + "/api/download/models/42?fileId=21", account=True
             )
             self.assertEqual(server.TASK["state"], "complete")
             self.get(
@@ -660,7 +814,8 @@ class Library(unittest.TestCase):
             ],
         )
 
-        def metadata(path):
+        def metadata(path, site):
+            self.assertEqual(site, server.CIVI)
             return {"models/7": model, "model-versions/22": version}[path]
 
         def send(values, blob=b"abc"):

@@ -10,6 +10,47 @@ from xml.etree import ElementTree
 
 
 class TemplateTest(unittest.TestCase):
+    def test_civitai_console(self):
+        import secrets
+
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work) / "appdata/localface/web"
+            folder.mkdir(parents=True)
+            (folder / "server.py").touch()
+            # Feed the masked prompt from stdin only for the isolated rehearsal.
+            script = """
+docker() { echo "$app/web"; }
+chown() { [[ "$1" == 99:100 ]]; }
+mv() { [[ "$1" == -fT ]] && command mv -f "$3" "$4"; }
+""" + Path("install.sh").read_text().replace("/mnt/user", work).replace("</dev/tty", "")
+
+            def invoke(domain, value, *args):
+                result = subprocess.run(
+                    ["bash", "-c", script, "installer", "--civitai", domain, *args],
+                    input=value + "\n",
+                    text=True,
+                    capture_output=True,
+                    timeout=10,
+                )
+                if value:
+                    self.assertNotIn(value, result.stdout + result.stderr)
+                return result.returncode
+
+            com = folder / ".civitai.com.key"
+            red = folder / ".civitai.red.key"
+            key = secrets.token_urlsafe(24)
+            self.assertEqual(invoke("both", key), 0)
+            for path in (com, red):
+                self.assertEqual(path.stat().st_mode & 0o777, 0o400)
+                self.assertEqual(path.read_text(), key)
+            self.assertNotEqual(invoke("red", "invalid key"), 0)
+            self.assertEqual(red.read_text(), key)
+            self.assertEqual(invoke("red", secrets.token_urlsafe(24)), 0)
+            self.assertNotEqual(red.read_text(), key)
+            self.assertEqual(invoke("red", "", "--remove"), 0)
+            self.assertFalse(red.exists())
+            self.assertEqual(com.read_text(), key)
+
     def test_installer(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
