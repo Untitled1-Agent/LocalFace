@@ -581,6 +581,16 @@
       background: #ffede7;
       color: #902f19;
     }
+    #notice:has(#retryCivi) {
+      flex-wrap: wrap;
+    }
+    #notice #retryCivi {
+      text-decoration: underline;
+      font-weight: 650;
+    }
+    #civiUpload {
+      margin-top: 12px;
+    }
     #notice button {
       margin-left: auto;
       background: transparent;
@@ -1546,6 +1556,7 @@
       </div>
       <div id="imports">
         <div id="device" hidden>
+          <div class="provenance" id="expectedCivi" hidden></div>
           <div class="pickers">
             <input type="file" id="uploadFiles" hidden multiple />
             <input
@@ -1558,10 +1569,23 @@
             <button id="chooseFiles" type="button">Choose files</button
             ><button type="button" id="chooseFolder">Choose folder</button>
           </div>
-          <small
+          <small id="multiHelp"
             >Pick multiple files or a single folder with subfolders. Hidden and
             unfinished files are skipped.</small
           >
+          <div id="manualCivi">
+            <label for="civiSource">Civitai source · optional</label>
+            <input
+              id="civiSource"
+              placeholder="https://civitai.com/models/…"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <small
+              >Unverified reference only. Use a public link without tokens.
+              Choose a model type and add tags below.</small
+            >
+          </div>
           <p id="selectionInfo" role="status"></p>
           <details id="manifest" hidden>
             <summary>Review files</summary>
@@ -1599,6 +1623,9 @@
             <div id="picked"></div>
             <small id="linked"></small>
           </div>
+          <button type="button" id="civiUpload" hidden>
+            Upload file instead
+          </button>
         </div>
         <div id="direct" hidden>
           <label for="preset">Apple silicon packages</label
@@ -2147,7 +2174,9 @@
         total += file.size;
       }
       input.value = "";
-      const suggestion = dir || files[0].name.replace(/\.[^.]+$/, "");
+      const suggestion = verifiedUpload
+        ? val("folder")
+        : dir || files[0].name.replace(/\.[^.]+$/, "");
       if (!val("folder") || val("folder") === lastFolder)
         $("folder").value = suggestion;
       lastFolder = suggestion;
@@ -2185,6 +2214,27 @@
     $("cancelUpload").onclick = () => uploadRequest?.abort();
     async function upload(data) {
       if (!uploads.length) throw Error("Choose files or a folder to upload.");
+      const note = val("civiSource");
+      if (verifiedUpload) {
+        const { file, civitai, revision } = verifiedUpload;
+        if (uploads.length !== 1 || uploads[0].size !== file.size)
+          throw Error(
+            "Choose the exact Civitai file (" +
+              file.size.toLocaleString() +
+              " bytes).",
+          );
+        Object.assign(data, { civitai, revision, fileId: file.id });
+      } else if (note) {
+        let link;
+        try {
+          link = modelSource(note).civitai;
+        } catch {}
+        if (!link)
+          throw Error(
+            "Use a Civitai model or version link without tokens, or leave the source blank.",
+          );
+        data.civiSource = link;
+      }
       const selection = uploads,
         stamp = epoch;
       await api("space", {
@@ -2193,6 +2243,8 @@
       if (
         !$("modal").open ||
         selection !== uploads ||
+        val("civiSource") !== note ||
+        data.id !== val("folder") ||
         stamp !== epoch ||
         $("source").selectedIndex !== 3
       )
@@ -2348,6 +2400,7 @@
         m.kind,
         labels[m.kind],
         ...m.runtimes,
+        m.civiSource || "",
         ...Object.values(m.civitai || {}),
         m.draft,
         ...m.files.map((f) => f.name),
@@ -2481,6 +2534,13 @@
         const info = el("div", "", "provenance");
         provenance(info, m.civitai);
         d.append(info);
+      }
+      if (m.civiSource) {
+        const note = el("a", "Civitai · Unverified source");
+        note.href = m.civiSource;
+        note.target = "_blank";
+        note.rel = "noopener noreferrer";
+        d.append(note);
       }
       const grid = el("div", "", "attributes");
       for (const k of Object.keys(fields)) {
@@ -3315,6 +3375,7 @@
       updateMemory();
       $("error").textContent = "";
       let i = $("source").selectedIndex;
+      $("submit").hidden = false;
       $("hf").hidden = i !== 0;
       $("direct").hidden = i !== 1;
       $("smb").hidden = i !== 2;
@@ -3333,6 +3394,99 @@
         "/models\nWindows    \\\\" +
         location.hostname +
         "\\models";
+    }
+    let verifiedUpload = null;
+    function bindUpload(selection) {
+      verifiedUpload = selection;
+      $("uploadFiles").multiple = !selection;
+      $("chooseFiles").textContent = selection ? "Choose file" : "Choose files";
+      $("chooseFolder").hidden =
+        !!selection || !("webkitdirectory" in $("uploadFolder"));
+      $("multiHelp").hidden = $("manualCivi").hidden = !!selection;
+      $("expectedCivi").hidden = !selection;
+      $("civiSource").value = "";
+      $("expectedCivi").replaceChildren();
+      if (selection) {
+        const { file, meta } = selection;
+        provenance($("expectedCivi"), meta);
+        $("expectedCivi").append(
+          el("strong", file.name),
+          el(
+            "small",
+            bytes(file.size) +
+              " · #" +
+              file.id +
+              " · LocalFace will verify size and SHA-256 before saving. Choose a file you have permission to use.",
+          ),
+        );
+      }
+    }
+    function useCiviUpload() {
+      if (busy) return;
+      const link = modelSource(val("repo")).civitai;
+      if (!link) return;
+      const file = preview?.civitai && checked()[0];
+      if (preview && !file) return;
+      epoch++;
+      clearTimeout(timer);
+      uploads = [];
+      lastFolder = "";
+      $("manifest").hidden = true;
+      $("selectionInfo").textContent = "";
+      $("source").selectedIndex = 3;
+      bindUpload(
+        file
+          ? {
+              file,
+              meta: preview.civitai,
+              revision: preview.revision,
+              civitai: link,
+            }
+          : null,
+      );
+      if (!file) {
+        $("civiSource").value = link;
+        $("kind").value = "other";
+        setField("tags", ["Civitai"]);
+        touched.add("tags");
+        setLinks();
+      }
+      source();
+      $("chooseFiles").focus();
+      $("modal").scrollTop = 0;
+    }
+    $("civiUpload").onclick = useCiviUpload;
+    async function retryCivi(task) {
+      if (!(await checkSession().catch(() => false)))
+        return manage(() => retryCivi(task));
+      if ($("modal").open) return;
+      if (
+        preview?.civitai &&
+        checked()[0]?.id === task.fileId &&
+        quick() &&
+        !busy
+      ) {
+        $("modal").showModal();
+        useCiviUpload();
+        return;
+      }
+      await show();
+      if (!$("modal").open) return;
+      $("source").selectedIndex = 0;
+      resetQuick();
+      source();
+      const url = new URL(task.civiRetry);
+      url.searchParams.set("fileId", task.fileId);
+      $("repo").value = url.href;
+      const stamp = epoch + 1;
+      await planLink();
+      if (
+        stamp === epoch &&
+        $("modal").open &&
+        !$("civiUpload").hidden &&
+        !$("civiUpload").disabled
+      )
+        useCiviUpload();
     }
     async function show(m) {
       if (!(await checkSession().catch(() => false)))
@@ -3411,6 +3565,10 @@
             )
           )
             error();
+          // Strip share tracking locally. Never send it to the NAS.
+          for (const key of [...url.searchParams.keys()])
+            if (/^utm_(source|medium|campaign|term|content)$/i.test(key))
+              url.searchParams.delete(key);
           for (const [key, value] of url.searchParams) {
             if (
               ![
@@ -3422,6 +3580,11 @@
                 "type",
               ].includes(key) ||
               url.searchParams.getAll(key).length !== 1 ||
+              (["fileId", "modelVersionId"].includes(key) &&
+                (!/^[1-9]\d*$/.test(value) ||
+                  !Number.isSafeInteger(Number(value)))) ||
+              (key === "modelVersionId" &&
+                !url.pathname.startsWith("/models/")) ||
               !/^[a-zA-Z0-9._ -]{1,48}$/.test(value)
             )
               error();
@@ -3727,6 +3890,7 @@
     const quick = () => !editing && $("source").selectedIndex === 0;
     function ready() {
       if (!quick()) return true;
+      if (preview?.uploadOnly) return false;
       return !!(
         sourcePlan &&
         (sourcePlan.url ? val("filename") : preview && checked().length) &&
@@ -3737,6 +3901,11 @@
       if (!quick()) return;
       updateMemory();
       $("submit").disabled = busy || !ready();
+      $("submit").hidden = !!preview?.uploadOnly;
+      if (preview?.civitai) {
+        $("civiUpload").hidden = false;
+        $("civiUpload").disabled = busy || checked().length !== 1;
+      }
       const list = preview ? checked() : [];
       const direct = sourcePlan?.url;
       $("estimate").hidden = !direct && !list.length;
@@ -3824,6 +3993,10 @@
       clearTimeout(timer);
       epoch++;
       preview = sourcePlan = null;
+      bindUpload(null);
+      $("civiUpload").hidden = true;
+      $("civiUpload").textContent = "Upload file instead";
+      $("submit").hidden = false;
       autoLinks = true;
       plans = [];
       $("selection").hidden =
@@ -3864,8 +4037,10 @@
       $("preview").hidden = true;
       $("error").textContent = "";
       $("planStatus").textContent = "";
+      let source;
+      $("civiUpload").hidden = true;
       try {
-        const source = modelSource(input);
+        source = modelSource(input);
         if (source.url) {
           sourcePlan = source;
           $("filename").value = source.filename;
@@ -3900,6 +4075,11 @@
         const civ = preview.civitai;
         if (civ) {
           $("civiRow").hidden = false;
+          if (preview.uploadOnly) {
+            $("planStatus").textContent =
+              "Direct download is restricted. Upload a copy you have permission to use.";
+            $("civiUpload").textContent = "Upload this file";
+          }
           $("civiVersion").replaceChildren(
             ...preview.versions.map(
               (v) =>
@@ -3996,6 +4176,12 @@
         if (!current()) return;
         $("planStatus").textContent = e.message;
         $("preview").hidden = !!preview;
+        if (source?.civitai && !preview) {
+          $("civiUpload").hidden = false;
+          $("civiUpload").disabled = false;
+          $("planStatus").textContent +=
+            " You can upload your own copy with an unverified source link.";
+        }
       } finally {
         if (current()) updateEstimate();
       }
@@ -4135,6 +4321,7 @@
       } finally {
         busy = false;
         $("submit").disabled = !ready();
+        if (quick()) updateEstimate();
       }
     };
     let lastState;
@@ -4147,6 +4334,14 @@
           n.hidden = true;
           if (section === "runtimes" && !checking) updates();
         }
+        // Keep the focused recovery action in place while polling the same failure.
+        if (
+          t.civiRetry &&
+          $("retryCivi") &&
+          n.dataset.retry === JSON.stringify(t)
+        )
+          return;
+        n.dataset.retry = t.civiRetry ? JSON.stringify(t) : "";
         n.dataset.state = t.state;
         n.textContent =
           t.state === "error"
@@ -4168,6 +4363,12 @@
                   ? "Uploading to NAS…"
                   : "Preparing download…";
         if (["complete", "error"].includes(t.state)) {
+          if (t.state === "error" && t.civiRetry) {
+            const retry = el("button", "Upload file instead");
+            retry.id = "retryCivi";
+            retry.onclick = () => retryCivi(t);
+            n.append(retry);
+          }
           const close = el("button", "✕");
           close.setAttribute("aria-label", "Dismiss");
           close.onclick = () => {
@@ -4188,6 +4389,13 @@
     $("sort").onchange = render;
     $("search").oninput = render;
     $("source").onchange = () => {
+      if (verifiedUpload || val("civiSource")) {
+        uploads = [];
+        lastFolder = "";
+        $("selectionInfo").textContent = "";
+        $("manifest").hidden = true;
+        $("fileList").replaceChildren();
+      }
       resetQuick();
       $("preset").value = "";
       $("repo").value = "";

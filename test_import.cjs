@@ -132,3 +132,17 @@ for (const path of [
 ]) {
   assert.throws(() => modelSource("https://civitai.com/" + path), /tokens/);
 }
+assert.deepEqual(
+  modelSource(
+    "https://www.civitai.com/models/3/sky?modelVersionId=22&utm_medium=share#sample",
+  ),
+  { civitai: "https://civitai.com/models/3/sky?modelVersionId=22" },
+);
+for (const path of [
+  "models/7?modelVersionId=secret",
+  "models/8?fileId=0",
+  "api/download/models/1?modelVersionId=3",
+  "models/1?utm_source=share&token=secret",
+]) {
+  assert.throws(() => modelSource("https://civitai.com/" + path), /tokens/);
+}

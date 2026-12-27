@@ -627,6 +627,119 @@ class Library(unittest.TestCase):
             self.assertIn("landscape", item["tags"])
             self.assertTrue(item["hub"]["id"].startswith("localface/"))
 
+    def test_civi_device_upload(self):
+        import hashlib
+
+        _, header, _ = self.browser("login", {"key": server.KEY})
+        cookie = header.split(";")[0]
+        page = server.CIVI + "/models/7/name?modelVersionId=22"
+        model = dict(
+            id=7,
+            availability="Public",
+            type="LORA",
+            name="Trail",
+            tags=["sky"],
+            modelVersions=[dict(id=22, availability="Public")],
+        )
+        digest = hashlib.sha256(b"abc").hexdigest()
+        version = dict(
+            id=22,
+            modelId=7,
+            status="Published",
+            paidAccess=True,
+            trainedWords=["sky blue"],
+            baseModel="SDXL",
+            files=[
+                dict(
+                    id=55,
+                    name="original.safetensors",
+                    sizeKB=3 / 1024,
+                    type="Model",
+                    hashes={"SHA256": digest},
+                )
+            ],
+        )
+
+        def metadata(path):
+            return {"models/7": model, "model-versions/22": version}[path]
+
+        def send(values, blob=b"abc"):
+            frame = json.dumps(
+                dict(files=[dict(name="renamed.bin", size=len(blob))], **values)
+            ).encode()
+            return self.browser(
+                "upload", f"{len(frame):08d}".encode() + frame + blob, cookie
+            )[0]
+
+        with (
+            patch.object(server, "upstream") as request,
+            patch.object(server, "civi_api", side_effect=metadata) as api,
+        ):
+            status, body = self.get(
+                "/api/preview", {"X-Admin-Key": server.KEY}, dict(civitai=page)
+            )
+            self.assertEqual(status, 200)
+            result = json.loads(body)
+            self.assertTrue(result["uploadOnly"])
+            opts = dict(
+                id="Found",
+                civitai=page,
+                fileId=55,
+                revision=result["revision"],
+                producer="Example",
+                runtimes=["Tool"],
+            )
+            self.assertTrue(server.LOCK.acquire(False))
+            server.download(opts)
+            self.assertEqual(server.TASK["state"], "error")
+            self.assertEqual(server.TASK["fileId"], 55)
+            self.assertEqual(
+                server.TASK["civiRetry"], server.CIVI + "/models/7?modelVersionId=22"
+            )
+            for changes in (
+                dict(revision="0" * 64),
+                dict(fileId=54),
+                dict(civiSource=page),
+                dict(civitai=result["civitai"]),
+            ):
+                self.assertEqual(send({**opts, **changes}), 400)
+            self.assertEqual(send(opts, b"ab"), 400)
+            self.assertEqual(send(opts, b"abd"), 400)
+            self.assertEqual(
+                set(server.ROOT.iterdir()),
+                {self.model, server.ROOT / ".localface-sessions"},
+            )
+            self.assertEqual(send(opts), 201)
+            item = server.catalog("sky blue")[0]
+            self.assertEqual(item["files"][0]["name"], "original.safetensors")
+            self.assertEqual(item["civitai"]["sha256"], digest)
+            self.assertEqual(item["kind"], "adapter")
+            self.assertEqual(item["producer"], "Example")
+            self.assertEqual(item["runtimes"], ["Tool"])
+            self.assertIn("sky", item["tags"])
+            api.reset_mock()
+            note = dict(id="Manual", kind="image", tags=["paint"], civiSource=page)
+            for unsafe in (
+                page + "&token=secret",
+                "https://example.org/models/7",
+                {"url": page},
+            ):
+                self.assertEqual(send(dict(note, civiSource=unsafe)), 400)
+            self.assertEqual(send(note), 201)
+            self.get(
+                "/api/edit",
+                {"X-Admin-Key": server.KEY},
+                dict(id="Manual", title="New title"),
+            )
+            item = server.catalog("paint")[0]
+            self.assertEqual(
+                item["civiSource"], server.CIVI + "/models/7?modelVersionId=22"
+            )
+            self.assertNotIn("civitai", item)
+            self.assertEqual(item["kind"], "image")
+            api.assert_not_called()
+            request.assert_not_called()
+
     def test_generation_models(self):
         for task, kind in server.MEDIA_TASKS.items():
             meta = server.hub_info(

@@ -403,6 +403,8 @@ def search_text(item):
         values.append("fully open source")
     for k in ("id", "title", "description", "repo", "revision", *FIELDS):
         values.extend(item[k] if isinstance(item[k], list) else [item[k]])
+    if item.get("civiSource"):
+        values.extend(("Civitai", item["civiSource"]))
     if item.get("civitai"):
         values.extend(str(v) for v in item["civitai"].values())
     values.extend(f["name"] for f in item["files"])
@@ -646,6 +648,11 @@ def catalog(query, filters=None):
                 item["civitai"] = civi_meta(meta["civitai"])
             except (TypeError, KeyError, ValueError):
                 pass
+        elif "civiSource" in meta:
+            try:
+                item["civiSource"] = civi_reference(meta["civiSource"])
+            except ValueError:
+                pass
         item.update(offline_info(item))
         if item["kind"] in ("image", "video") and isinstance(meta.get("tags"), list):
             task = next(
@@ -690,7 +697,7 @@ def checksum(path, signature):
 
 
 CIVI = "https://civitai.com"
-CIVI_ACCESS = "Civitai requires public download access. Check the version and permissions. Do not paste credentials."
+CIVI_ACCESS = "Civitai requires public download access. Upload a file you have permission to use instead. Never paste credentials."
 CIVI_LINK = "Paste a public Civitai model, version or download link without tokens or extra parameters."
 
 
@@ -736,6 +743,20 @@ def civi_source(raw):
         public_id(int(version[1])) if version else params.pop("modelVersionId", None),
         params,
     )
+
+
+def civi_reference(raw):
+    # A user-supplied link is a note, never evidence of origin. Keep IDs only.
+    model, version, filters = civi_source(raw)
+    if model:
+        link = f"{CIVI}/models/{model}"
+        if version:
+            link += f"?modelVersionId={version}"
+    else:
+        link = f"{CIVI}/model-versions/{version}"
+    if "fileId" in filters:
+        link += ("&" if "?" in link else "?") + f"fileId={filters['fileId']}"
+    return link
 
 
 def civi_api(endpoint):
@@ -792,7 +813,7 @@ def civi_meta(record):
     return result
 
 
-def civi_lookup(raw):
+def civi_lookup(raw, *, for_upload=False):
     model_id, version_id, params = civi_source(raw)
     version = civi_api(f"model-versions/{version_id}") if version_id else None
     if not model_id:
@@ -825,9 +846,13 @@ def civi_lookup(raw):
     if (
         version.get("status") != "Published"
         or version.get("availability", "Public") != "Public"
-        or version.get("paidAccess")
-        or version.get("usageControl") not in (None, "Download")
     ):
+        raise ValueError(CIVI_ACCESS)
+    gated = bool(version.get("paidAccess")) or version.get("usageControl") not in (
+        None,
+        "Download",
+    )
+    if gated and not for_upload:
         raise ValueError(CIVI_ACCESS)
     files = []
     for f in version["files"]:
@@ -929,8 +954,24 @@ def civi_lookup(raw):
     if kind in ("image", "video"):
         metadata.update(inputs=["text"], outputs=[kind])
     result = dict(civitai=provenance, kind=kind, files=files, metadata=metadata)
+    if gated:
+        result["uploadOnly"] = True
     revision = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
     return dict(**result, revision=revision, versions=versions)
+
+
+def civi_selection(data, *, for_upload=False):
+    info = civi_lookup(data["civitai"], for_upload=for_upload)
+    if info["revision"] != data.get("revision"):
+        raise ValueError("Civitai version or file changed. Paste the link again.")
+    file_id = public_id(data.get("fileId"))
+    file = next((f for f in info["files"] if f["id"] == file_id), None)
+    if not file:
+        raise ValueError("The chosen Civitai file isn't available for this version.")
+    source = dict(
+        **info["civitai"], fileId=file_id, filename=file["name"], sha256=file["sha256"]
+    )
+    return info, file, source
 
 
 def upstream(url, *, official=False):
@@ -1091,30 +1132,12 @@ def download(data, *, release=None):
         repo = data.get("repo", "")
         provenance = {}
         if "civitai" in data:
-            info = civi_lookup(data["civitai"])
-            if info["revision"] != data["revision"]:
-                raise ValueError(
-                    "Civitai version or file changed. Paste the link again."
-                )
-            file_id = public_id(data["fileId"])
-            file = next((f for f in info["files"] if f["id"] == file_id), None)
-            if not file:
-                raise ValueError(
-                    "The chosen Civitai file isn't available for this version."
-                )
-            source = info["civitai"]
-            provenance = dict(
-                civitai=dict(
-                    **source,
-                    fileId=file_id,
-                    filename=file["name"],
-                    sha256=file["sha256"],
-                )
-            )
+            info, file, source = civi_selection(data)
+            provenance = dict(civitai=source)
             files = [
                 dict(
                     **file,
-                    url=f"{CIVI}/api/download/models/{source['versionId']}?fileId={file_id}",
+                    url=f"{CIVI}/api/download/models/{source['versionId']}?fileId={file['id']}",
                 )
             ]
         elif repo:
@@ -1249,6 +1272,12 @@ def download(data, *, release=None):
             }.get(type(e), "Download failed. Check the source and try again.")
         )
         TASK = dict(state="error", message=DISK_FULL if disk_full(e) else message)
+        if "civitai" in data and not disk_full(e):
+            try:
+                TASK["civiRetry"] = civi_reference(data["civitai"])
+                TASK["fileId"] = public_id(data["fileId"])
+            except (KeyError, ValueError):
+                pass
     finally:
         if not release:
             LOCK.release()
@@ -2109,6 +2138,23 @@ def receive_upload(stream, length):
         remaining -= size
     if remaining != 0:
         raise ValueError("File sizes do not match")
+    digest = None
+    if "civitai" in data:
+        if len(files) != 1 or "civiSource" in data:
+            raise ValueError("Choose one file for the selected Civitai version.")
+        info, expected, origin = civi_selection(data, for_upload=True)
+        if expected["size"] != total:
+            raise ValueError("Size mismatch. Choose the exact Civitai file.")
+        files = [expected]
+        metadata = {
+            **info["metadata"],
+            "kind": info["kind"],
+            **metadata,
+            "civitai": origin,
+        }
+        digest = hashlib.sha256()
+    elif "civiSource" in data:
+        metadata["civiSource"] = civi_reference(data["civiSource"])
     space = TransferSpace(total)
     stage = ROOT / (".localface-import-" + secrets.token_hex(12))
     stage.mkdir(mode=0o700)
@@ -2135,7 +2181,13 @@ def receive_upload(stream, length):
                         if not chunk:
                             raise ValueError("Upload interrupted")
                         space.write(out, chunk)
+                        if digest is not None:
+                            digest.update(chunk)
                         remaining -= len(chunk)
+                    if digest is not None and digest.hexdigest() != expected["sha256"]:
+                        raise ValueError(
+                            "SHA-256 mismatch. Choose the exact Civitai file."
+                        )
             finally:
                 os.close(fd)
         if stage.is_symlink():
@@ -2596,7 +2648,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send({"error": str(e)}, 507)
             if self.path == "/api/preview":
                 if "civitai" in data:
-                    return self.send(civi_lookup(data["civitai"]))
+                    return self.send(civi_lookup(data["civitai"], for_upload=True))
                 return self.send(lookup(data["repo"]))
             name = data["id"]
             if "/" in name:
