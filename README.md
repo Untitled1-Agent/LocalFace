@@ -255,3 +255,31 @@ This checks for the original application mount and idle importer, backs up the a
 Check `docker logs localface` if startup fails. To uninstall, remove the container and optionally its saved template and LocalFace appdata folder. The share remains.
 
 The service uses Python 3.13 and its standard library. Run `python3 -m unittest -v` for local tests. Install `huggingface_hub` in the test environment to include the optional SDK integration test. [MIT license](LICENSE).
+
+## Optional Studio downloads through the NAS
+
+Update LocalFace first. These options apply to Studio’s Chat model importer when the NAS is the download destination. The importer supports Hugging Face model links and repository choices from Abliterated Models cards. Public downloads work without a Hugging Face account. Review each model’s terms before installing. [Gated models](https://huggingface.co/docs/hub/models-gated) require a signed-in request on the Hugging Face model page and approval for that same account.
+
+Review [setup-downloads.sh](setup-downloads.sh) before using it as root in the Unraid console. Run only the commands for the options you need. Enter credentials at the prompts. Keep the appdata directory and its backups private.
+
+**Hugging Face account** — Enter a read token with access to the intended repositories. Trusted Studio users can use the configured account to add approved files to the shared library. Anyone who can reach the library can download those files. Check the license allows sharing with those users. Replace `hf` with `hf-remove` to remove the token.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/setup-downloads.sh | bash -s -- hf
+```
+
+**Private Internet Access** — Enter your PIA VPN username and password.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/setup-downloads.sh | bash -s -- pia
+```
+
+**Mullvad** — Use the IPv4 address including `/32` and private key from a dedicated Mullvad WireGuard configuration.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/setup-downloads.sh | bash -s -- mullvad
+```
+
+Each VPN needs TUN and creates a [Gluetun](https://github.com/qdm12/gluetun/releases/tag/v3.41.4) container with NET_ADMIN, [read-only credential files](https://github.com/qdm12/gluetun-wiki/blob/main/setup/advanced/docker-secrets.md) and a proxy on the `localface-downloads` Docker network. Keep other containers off this network. The helper publishes no proxy ports. Select the healthy provider in Studio before previewing the link. If the route is unavailable, the request fails. VPN routing covers the selected model previews and downloads only. Other traffic, including Civitai, keeps its usual route. A VPN cannot guarantee anonymity, especially when using an account.
+
+Regular LocalFace updates preserve the token and Docker connections. If you recreate the LocalFace container, reconnect it with `docker network connect localface-downloads localface`. Check `localface-pia` or `localface-mullvad` in Docker if setup times out. The helper leaves existing provider containers in place.

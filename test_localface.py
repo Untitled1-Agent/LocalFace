@@ -54,6 +54,74 @@ class Library(unittest.TestCase):
         finally:
             with_connection.close()
 
+    def test_scoped_model_routes(self):
+        import io
+        import hashlib
+        import time
+
+        headers = {"X-Admin-Key": server.KEY}
+        body = b"model fixture"
+        row = dict(repo="fixture/model", vpn="pia", hfAccount=False)
+        self.assertEqual(self.get("/api/hub-preview", {}, row)[0], 403)
+        self.assertEqual(
+            self.get("/api/hub-preview", headers, dict(row, vpn="invalid"))[0], 400
+        )
+        self.assertEqual(self.get("/api/hub-import", headers, row)[0], 400)
+
+        for endpoint in ("/api/import", "/api/preview"):
+            for options in (dict(vpn="pia"), dict(hfAccount=True), dict(hubRoute=True)):
+                data = dict(repo="fixture/model", **options)
+                self.assertEqual(self.get(endpoint, headers, data)[0], 400)
+
+        def upstream(url):
+            if "/api/models/" in url:
+                return io.BytesIO(
+                    json.dumps(
+                        dict(
+                            sha="a" * 40,
+                            siblings=[
+                                dict(
+                                    rfilename="test.gguf",
+                                    size=len(body),
+                                    lfs=dict(sha256=hashlib.sha256(body).hexdigest()),
+                                )
+                            ],
+                        )
+                    ).encode()
+                )
+            self.assertTrue(url.endswith("/test.gguf"))
+            res = io.BytesIO(body)
+            res.getheader = lambda name, default=None: (
+                str(len(body)) if name.lower() == "content-length" else default
+            )
+            return res
+
+        with (
+            patch("hub_access.Route.get", side_effect=upstream) as fetch,
+            patch.object(
+                server,
+                "upstream",
+                side_effect=AssertionError("unexpected direct download"),
+            ),
+        ):
+            self.assertEqual(self.get("/api/hub-preview", headers, row)[0], 200)
+            job = dict(
+                row,
+                id="Routed",
+                kind="language",
+                files=["test.gguf"],
+                revision="a" * 40,
+                terms=True,
+            )
+            self.assertEqual(self.get("/api/hub-import", headers, job)[0], 202)
+            for _ in range(100):
+                if not server.LOCK.locked():
+                    break
+                time.sleep(0.02)
+            self.assertEqual(server.TASK["state"], "complete", server.TASK)
+            self.assertEqual((server.ROOT / "Routed/test.gguf").read_bytes(), body)
+            self.assertEqual(fetch.call_count, 3)
+
     def test_update_auth_and_schedule(self):
         headers = {"X-Admin-Key": server.KEY}
         with patch.dict(server.UPDATES, clear=False):

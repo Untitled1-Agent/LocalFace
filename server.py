@@ -1098,12 +1098,20 @@ def upstream(url, *, official=False, account=False):
     raise ValueError("Too many redirects")
 
 
-def lookup(repo):
+def hub_route(data):
+    import hub_access
+
+    return hub_access.Route(
+        data.get("vpn", "off"), data.get("hfAccount", False), nas=True
+    )
+
+
+def lookup(repo, route=None):
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo) or any(
         x.startswith(".") for x in repo.split("/")
     ):
         raise ValueError("Use owner/model")
-    with upstream(
+    with (route.get if route else upstream)(
         "https://huggingface.co/api/models/" + quote(repo) + "?blobs=true"
     ) as res:
         data = json.loads(res.read(16 * 1024 * 1024))
@@ -1121,7 +1129,12 @@ def lookup(repo):
             )
         )
     return dict(
-        repo=repo, revision=data["sha"], files=files, metadata=hub_info(data, repo)
+        repo=repo,
+        revision=data["sha"],
+        files=files,
+        metadata=hub_info(data, repo),
+        gated=bool(data.get("gated")),
+        license=str((data.get("cardData") or {}).get("license") or "")[:120],
     )
 
 
@@ -1198,6 +1211,7 @@ def download(data, *, release=None):
         folder = safe(data["id"])
         repo = data.get("repo", "")
         provenance = {}
+        route = None
         if "civitai" in data:
             info, file, source = civi_selection(data)
             provenance = dict(civitai=source)
@@ -1208,7 +1222,12 @@ def download(data, *, release=None):
                 )
             ]
         elif repo:
-            info = lookup(repo)
+            route = hub_route(data) if data.get("hubRoute") else None
+            info = lookup(repo, route) if route else lookup(repo)
+            if info.get("gated") and (not route or not route.account):
+                raise ValueError(
+                    "Access to this repository requires Hugging Face login and approval."
+                )
             if info["revision"] != data["revision"]:
                 raise ValueError("Repository changed. Preview it again.")
             files = [f for f in info["files"] if f["name"] in data["files"]]
@@ -1251,6 +1270,8 @@ def download(data, *, release=None):
                         if release
                         else upstream(f["url"], account=True)
                         if provenance
+                        else route.get(f["url"])
+                        if route
                         else upstream(f["url"])
                     ) as response,
                     ExitStack() as stack,
@@ -2952,6 +2973,26 @@ class Handler(BaseHTTPRequestHandler):
                         for site in CIVI_SITES
                     }
                 )
+            if self.path in ("/api/preview", "/api/import") and (
+                "hubRoute" in data
+                or data.get("vpn", "off") != "off"
+                or data.get("hfAccount")
+            ):
+                raise ValueError("Use the Studio model route for VPN or account access.")
+            if self.path in ("/api/hub-preview", "/api/hub-import"):
+                route = hub_route(data)
+                if self.path == "/api/hub-preview":
+                    if data.get("card"):
+                        return self.send(route.index(data["card"]))
+                    return self.send(lookup(data["repo"], route))
+                if (
+                    not data.get("repo")
+                    or "civitai" in data
+                    or data.get("terms") is not True
+                ):
+                    raise ValueError("Review the repository terms before importing.")
+                data["hubRoute"] = True
+                self.path = "/api/import"
             if self.path == "/api/preview":
                 if "civitai" in data:
                     return self.send(civi_lookup(data["civitai"], for_upload=True))
