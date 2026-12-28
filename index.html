@@ -150,15 +150,7 @@
       color: #667570;
       font-size: 13px;
     }
-    .badge {
-      color: #075b49;
-      background: #e4f2eb;
-      font: 600 12px monospace;
-      border-radius: 9px;
-      padding: 10px;
-      min-width: 64px;
-      text-align: center;
-    }
+
     .file {
       padding: 13px 20px;
       border-top: 1px solid #edf0ec;
@@ -228,9 +220,7 @@
       main {
         padding-top: 26px;
       }
-      .badge {
-        display: none;
-      }
+
       .file {
         gap: 7px;
       }
@@ -397,31 +387,7 @@
       font-weight: 550;
       flex-shrink: 0;
     }
-    .badge {
-      width: 53px;
-      min-width: 53px;
-      height: 53px;
-      display: grid;
-      place-items: center;
-      position: relative;
-      border-radius: 14px;
-      overflow: hidden;
-      background: var(--base);
-      color: var(--ink);
-      font-size: 11px;
-      letter-spacing: 0.02em;
-    }
-    .badge:before {
-      content: "";
-      position: absolute;
-      inset: 0;
-      background: repeating-radial-gradient(
-        ellipse at 98% 103%,
-        transparent 0 5px,
-        currentColor 5px 6px
-      );
-      opacity: 0.14;
-    }
+
     .file {
       padding: 13px 24px;
       gap: 14px;
@@ -649,13 +615,7 @@
       summary .muted {
         font-size: 12px;
       }
-      .badge {
-        height: 39px;
-        width: 39px;
-        min-width: 39px;
-        font-size: 10px;
-        border-radius: 10px;
-      }
+
       strong {
         font-size: 16px;
       }
@@ -1222,6 +1182,301 @@
     #updateError {
       color: #9e3621;
     }
+
+    /* Library */
+    nav,
+    main {
+      max-width: 1260px;
+      padding-inline: clamp(16px, 4.6vw, 64px);
+    }
+    nav {
+      height: 78px;
+    }
+    .hero {
+      padding: 24px 28px;
+      border-radius: 18px;
+    }
+    .hero h1 {
+      font-size: clamp(26px, 3vw, 36px);
+    }
+    #status {
+      margin-top: 7px;
+      font-size: 14px;
+    }
+    .switch {
+      margin-top: 17px;
+      border-bottom: 1px solid #d5ded8;
+      gap: 22px;
+    }
+    .switch button,
+    .switch button[aria-pressed="true"] {
+      padding: 10px 0 12px;
+      border-radius: 0;
+      background: transparent;
+      border-bottom: 3px solid transparent;
+      font-size: 15px;
+    }
+    .switch button[aria-pressed="true"] {
+      color: #0d573f;
+      border-color: #166349;
+    }
+    .toolbar {
+      margin: 18px 0 12px;
+    }
+    .toolbar #filters,
+    .toolbar #sort {
+      min-height: 46px;
+    }
+    #filters:before {
+      content: "";
+      display: inline-block;
+      width: 15px;
+      height: 12px;
+      margin-right: 8px;
+      vertical-align: -1px;
+      background:
+        linear-gradient(currentColor, currentColor) center top / 100% 2px
+          no-repeat,
+        linear-gradient(currentColor, currentColor) center / 70% 2px no-repeat,
+        linear-gradient(currentColor, currentColor) center bottom / 35% 2px
+          no-repeat;
+    }
+    #types {
+      display: flex;
+      gap: 7px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    #types button {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      border-radius: 20px;
+      padding: 7px 13px;
+      font-size: 14px;
+      color: #294c42;
+      font-weight: 550;
+    }
+    #types button[aria-pressed="true"] {
+      background: #155a46;
+      border-color: #155a46;
+      color: white;
+    }
+    #types button span {
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      opacity: 0.86;
+    }
+    #facets > small {
+      display: block;
+      margin-bottom: 14px;
+    }
+    #facets .facet {
+      grid-template-columns: 104px minmax(0, 1fr);
+    }
+    #facets .pill {
+      border: 1px solid #e4ede6;
+    }
+    .summaryLine {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      color: #526960;
+      padding: 7px 1px 9px;
+    }
+    #found {
+      font-weight: 550;
+      color: #294c42;
+    }
+    #library:not(:has(.hint)):not(:empty) {
+      border-radius: 16px;
+      border: 1px solid #d9e3dc;
+      background: white;
+    }
+    #library > details {
+      margin: 0;
+      border: 0;
+      border-radius: 0;
+      box-shadow: none;
+      background: transparent;
+      scroll-margin: 20px;
+    }
+    #library > details + details {
+      border-top: 1px solid #e3ebe5;
+    }
+    #library > details > summary {
+      padding: 16px 21px;
+      display: grid;
+      grid-template-columns: 88px minmax(0, 1fr) 128px 90px 16px;
+      gap: 14px;
+      align-items: center;
+    }
+    #library > details:first-child > summary {
+      border-radius: 16px 16px 0 0;
+    }
+    #library > details:last-child:not([open]) > summary {
+      border-bottom-right-radius: 16px;
+      border-bottom-left-radius: 16px;
+    }
+    #library > details > summary:after {
+      margin: 0 0 3px 4px;
+    }
+    #library > details > summary:hover {
+      background: #f5f9f6;
+    }
+    #library > details[open] > summary {
+      background: #e8f4ec;
+    }
+    #library summary strong {
+      font-size: 16px;
+      line-height: 1.35;
+      display: block;
+      font-weight: 620;
+      letter-spacing: -0.018em;
+    }
+    .typeLabel {
+      background: #eaf0ee;
+      color: #36564b;
+      border-radius: 7px;
+      padding: 5px 9px;
+      font-size: 13px;
+      font-weight: 600;
+      justify-self: start;
+    }
+    .typeLabel[data-kind="language"] {
+      background: #e2f2eb;
+      color: #155a41;
+    }
+    .typeLabel[data-kind="adapter"] {
+      background: #eee9fc;
+      color: #60408d;
+    }
+    .typeLabel[data-kind="image"] {
+      background: #faeddc;
+      color: #84480d;
+    }
+    .typeLabel[data-kind="video"] {
+      background: #e4edfc;
+      color: #2d528a;
+    }
+    .typeLabel[data-kind="tts"],
+    .typeLabel[data-kind="stt"] {
+      background: #fce8e7;
+      color: #813e48;
+    }
+    .byline,
+    .folderName,
+    .origin small,
+    .diskSize small {
+      display: block;
+      font-size: 13px;
+      color: #536a62;
+      margin-top: 3px;
+    }
+    .byline {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .origin,
+    .diskSize {
+      color: #28483c;
+      font-size: 14px;
+      font-weight: 550;
+    }
+    .diskSize {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    .origin small,
+    .diskSize small {
+      font-weight: 400;
+    }
+    #library .file.io {
+      font-size: 14px;
+      margin: 0;
+      font-weight: 550;
+    }
+    #library .file .grow {
+      color: #324e42;
+      font-size: 14px;
+    }
+    #library .file a.grow {
+      color: #106047;
+    }
+    @media (max-width: 820px) {
+      #library > details > summary {
+        grid-template-columns: 84px minmax(0, 1fr) 84px 14px;
+        padding: 15px;
+        gap: 11px;
+      }
+      .origin {
+        display: none;
+      }
+    }
+    @media (max-width: 600px) {
+      nav {
+        min-height: 70px;
+        height: auto;
+        padding-block: 12px;
+      }
+      .hero {
+        padding: 19px;
+      }
+      .hero .art {
+        opacity: 0.55;
+      }
+      #types button {
+        font-size: 13px;
+        padding: 7px 11px;
+        gap: 6px;
+        min-height: 36px;
+      }
+      #types {
+        gap: 6px;
+      }
+      #facets .facet {
+        grid-template-columns: 1fr;
+      }
+      .legend {
+        display: none;
+      }
+      #library > details > summary {
+        grid-template-columns: minmax(0, 1fr) auto 12px;
+        gap: 8px;
+        padding: 14px;
+      }
+      #library summary strong {
+        font-size: 16px;
+      }
+      #library summary .grow {
+        grid-row: 2;
+        grid-column: 1/-1;
+      }
+      .typeLabel {
+        padding: 3px 8px;
+        font-size: 12px;
+      }
+      .diskSize {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        font-size: 13px;
+      }
+      .diskSize small {
+        margin: 0;
+      }
+      .diskSize small:before {
+        content: "· ";
+        margin-right: 3px;
+      }
+      .byline {
+        white-space: normal;
+      }
+      #library .file {
+        padding-inline: 14px;
+      }
+    }
   </style>
   <header>
     <nav>
@@ -1302,9 +1557,9 @@
       </div>
     </section>
     <div class="switch">
-      <button id="models" aria-pressed="true">Models</button
+      <button id="models" aria-pressed="true">Models &amp; LoRAs</button
       ><button id="runtimes" aria-pressed="false">Runtimes</button
-      ><select aria-label="Model type" id="category">
+      ><select aria-label="Model type" id="category" hidden>
         <option value="">All types</option>
       </select>
     </div>
@@ -1379,8 +1634,10 @@
         <input
           type="search"
           id="search"
-          placeholder="Search library"
+          placeholder="Search names, files, creators or tags"
           aria-label="Search models and files"
+          aria-keyshortcuts="/"
+          title="Search names, files, creators or tags. Put exact phrases in quotes. Press / to focus."
         />
       </div>
       <button id="filters" aria-expanded="false" aria-controls="facets">
@@ -1389,11 +1646,20 @@
         <option>Name A–Z</option>
         <option>Largest first</option>
         <option>Newest files</option>
+        <option>Smallest first</option>
+        <option>Oldest files</option>
+        <option>Name Z–A</option>
+        <option>Type</option>
       </select>
     </div>
+    <div id="types" role="group" aria-label="Model type"></div>
     <div class="pills" id="active" hidden></div>
     <div id="facets" hidden></div>
     <div id="notice" role="status" hidden></div>
+    <div class="summaryLine">
+      <span id="found" role="status"></span
+      ><span class="legend">Open a row for files and details</span>
+    </div>
     <div id="library"></div>
     <footer class="muted">
       <span id="footnote"
@@ -2419,7 +2685,194 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
       "3d",
       "other",
     ];
-    const selections = new Map(Object.keys(fields).map((k) => [k, new Set()]));
+
+    // Library index. Inferred labels are for discovery only and never edit the model card.
+    const shortKinds = {
+      language: "Language",
+      image: "Images",
+      video: "Video",
+      adapter: "LoRAs",
+      draft: "Drafts",
+      tts: "Text to speech",
+      stt: "Speech to text",
+      other: "Other",
+    };
+    const criteria = {
+      base: "Base model",
+      format: "File format",
+      quant: "Precision",
+      source: "Source",
+      storage: "Folder size",
+      ...fields,
+    };
+    const selections = new Map(
+      Object.keys(criteria).map((k) => [k, new Set()]),
+    );
+    const moreChoices = new Set();
+    const indexed = new WeakMap();
+    const normalized = (text) =>
+      text
+        .normalize("NFKD")
+        .toLocaleLowerCase()
+        .replace(/\p{M}/gu, "")
+        .replace(/[^\p{L}\p{N}]+/gu, " ")
+        .trim();
+    function libraryEntry(m) {
+      if (indexed.has(m)) return indexed.get(m);
+      const c = m.civitai || {},
+        fileNames = m.files.map((f) => f.name);
+      const name = m.title || c.name || m.repo?.split("/").pop() || m.id;
+      const metadata = [m.id, m.repo, ...m.tags, ...fileNames].join(" ");
+      const adapter =
+        m.kind === "adapter" ||
+        /^(lora|locon|lycoris|dora|loha|lokr|adapter)$/i.test(c.type || "") ||
+        m.tags.some((t) => /^(lora|lycoris|adapter|peft)$/i.test(t)) ||
+        /^(lora|adapter)[-_. ]/i.test(m.id);
+      const kind =
+        adapter && ["language", "other"].includes(m.kind) ? "adapter" : m.kind;
+      const formats = {
+        gguf: "GGUF",
+        sft: "SafeTensors",
+        safetensors: "SafeTensors",
+        ckpt: "CKPT",
+        pt: "PT",
+        pth: "PTH",
+        onnx: "ONNX",
+        bin: "BIN",
+        dmg: "DMG",
+        zip: "ZIP",
+        gz: "GZip",
+        xz: "XZ",
+        ggml: "GGML",
+        mlpackage: "Core ML",
+      };
+      const format = [
+        ...new Set(
+          fileNames
+            .map((n) => formats[n.toLowerCase().split(".").pop()])
+            .filter((v) => typeof v === "string"),
+        ),
+      ];
+      const quant = [
+        ...new Set(
+          [
+            ...metadata.matchAll(
+              /(?:^|[^a-z0-9])((?:i?q[1-8](?:[_-](?:k|[0-9]|x{0,2}[sml])){0,3})|(?:bf|fp?)(?:4|8|16|32)|(?:2|3|4|5|6|8|16)[- ]?bit)(?=$|[^a-z0-9])/gi,
+            ),
+          ].map((match) =>
+            match[1]
+              .toUpperCase()
+              .replace(/[- ]?BIT/, "-bit")
+              .replace(/-(?!bit)/g, "_"),
+          ),
+        ),
+      ];
+      const size = m.size / 1024 ** 3;
+
+      const entry = {
+        kind,
+        name,
+        format,
+        quant,
+        base: c.baseModel || "",
+        creator: c.creator || m.producer || m.repo?.split("/")[0] || "",
+        source:
+          m.civitai || m.civiSource
+            ? "Civitai"
+            : m.repo
+              ? "Hugging Face"
+              : "Local / other",
+        storage:
+          size < 1
+            ? "Under 1 GiB"
+            : size < 5
+              ? "1 – <5 GiB"
+              : size < 15
+                ? "5 – <15 GiB"
+                : size < 30
+                  ? "15 – <30 GiB"
+                  : "30 GiB or more",
+        latest: m.files.reduce((n, f) => Math.max(n, f.modified || 0), 0),
+      };
+      entry.text = normalized(
+        [
+          name,
+          m.title,
+          m.description,
+          metadata,
+          m.revision,
+          m.kind,
+          labels[m.kind],
+          labels[kind],
+          kind === "adapter" ? "LoRAs adapters" : "",
+          ...m.runtimes,
+          m.civiSource,
+          ...Object.values(c),
+          m.draft,
+          entry.creator,
+          entry.format,
+          entry.quant,
+          entry.base,
+          entry.source,
+          ...Object.keys(fields).flatMap((k) => m[k]),
+          access[m.openness],
+        ].join(" "),
+      );
+      entry.compact = entry.text.replaceAll(" ", "");
+      indexed.set(m, entry);
+      return entry;
+    }
+    function searchTerms(q) {
+      return (q.match(/"[^"]+"|[^\s]+/g) || [])
+        .map((word) => ({
+          phrase: word.startsWith('"'),
+          text: normalized(word),
+        }))
+        .filter((w) => w.text);
+    }
+    function searchable(m, terms) {
+      const entry = libraryEntry(m);
+      return terms.every(
+        (w) =>
+          entry.text.includes(w.text) ||
+          (!w.phrase &&
+            w.text.length >= 3 &&
+            entry.compact.includes(w.text.replaceAll(" ", ""))),
+      );
+    }
+    // End library index
+    function modelTypes(rows) {
+      const panel = $("types");
+      const focus = document.activeElement?.dataset.type;
+      panel.replaceChildren();
+      if (section === "runtimes") return;
+      const counts = new Map();
+      for (const row of rows) {
+        const { kind } = libraryEntry(row);
+        counts.set(kind, (counts.get(kind) || 0) + 1);
+      }
+      const selected = val("category");
+      for (const [kind, name] of Object.entries({ "": "All", ...shortKinds })) {
+        if (
+          kind &&
+          !counts.has(kind) &&
+          kind !== selected &&
+          !["language", "image", "video", "adapter"].includes(kind)
+        )
+          continue;
+        const button = el("button", name);
+        button.dataset.type = kind;
+        button.setAttribute("aria-pressed", selected === kind);
+        button.append(el("span", kind ? counts.get(kind) || 0 : rows.length));
+        button.onclick = () => {
+          $("category").value = kind;
+          render();
+        };
+        panel.append(button);
+        if (focus === kind) button.focus({ preventScroll: true });
+      }
+    }
+
     const names = (key, value) =>
       key === "openness"
         ? access[value]
@@ -2428,7 +2881,10 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
             ? "3D"
             : value[0].toUpperCase() + value.slice(1)
           : value;
-    const values = (m, k) => (Array.isArray(m[k]) ? m[k] : m[k] ? [m[k]] : []);
+    const values = (m, k) => {
+      const v = k in fields ? m[k] : libraryEntry(m)[k];
+      return Array.isArray(v) ? v : v ? [v] : [];
+    };
     function passes(m, except) {
       for (const [k, active] of selections) {
         if (
@@ -2440,29 +2896,9 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
       }
       return true;
     }
-    function searchable(m, q) {
-      const haystack = [
-        m.title,
-        m.id,
-        m.description,
-        m.repo,
-        m.revision,
-        m.kind,
-        labels[m.kind],
-        ...m.runtimes,
-        m.civiSource || "",
-        ...Object.values(m.civitai || {}),
-        m.draft,
-        ...m.files.map((f) => f.name),
-        ...Object.keys(fields).flatMap((k) => values(m, k)),
-        access[m.openness],
-      ]
-        .join(" ")
-        .toLowerCase();
-      return q.split(/\s+/).every((word) => haystack.includes(word));
-    }
     function clearFilters() {
       for (const set of selections.values()) set.clear();
+      moreChoices.clear();
       $("category").value = "";
       $("search").value = "";
     }
@@ -2474,7 +2910,10 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
       button.setAttribute("aria-pressed", selected);
       button.setAttribute(
         "aria-label",
-        fields[k] + " · " + names(k, v) + (count == null ? "" : " · " + count),
+        criteria[k] +
+          " · " +
+          names(k, v) +
+          (count == null ? "" : " · " + count),
       );
       if (count != null) button.append(el("span", count));
       button.onclick = () => {
@@ -2497,7 +2936,12 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
     function facets(base) {
       const panel = $("facets"),
         chips = $("active");
-      panel.replaceChildren();
+      panel.replaceChildren(
+        el(
+          "small",
+          "Choose any values within a row. Results match every selected row.",
+        ),
+      );
       chips.replaceChildren();
       let n = 0;
       for (const [k, selected] of selections) {
@@ -2508,26 +2952,51 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
         if (!options.size) continue;
         const group = el("div", "", "facet"),
           choices = el("div", "", "pills");
-        group.append(el("span", fields[k]), choices);
+        group.append(el("span", criteria[k]), choices);
         const counts = new Map();
         for (const m of base)
           if (passes(m, k))
             for (const v of values(m, k))
               counts.set(v, (counts.get(v) || 0) + 1);
-        for (const v of [...options].sort(
+
+        const ordered = [...options].sort(
           (a, b) =>
-            (counts.get(b) || 0) - (counts.get(a) || 0) || a.localeCompare(b),
-        ))
+            Number(selected.has(b)) - Number(selected.has(a)) ||
+            (counts.get(b) || 0) - (counts.get(a) || 0) ||
+            a.localeCompare(b, undefined, { numeric: true }),
+        );
+        const limit = Math.max(6, selected.size);
+        const shown = moreChoices.has(k) ? ordered : ordered.slice(0, limit);
+        for (const v of shown)
           choices.append(filterButton(k, v, counts.get(v) || 0));
+        if (ordered.length > limit) {
+          const more = el(
+            "button",
+            moreChoices.has(k)
+              ? "Show less"
+              : "+" + (ordered.length - limit) + " more",
+            "reset",
+          );
+          more.dataset.more = k;
+          more.setAttribute("aria-expanded", moreChoices.has(k));
+          more.onclick = () => {
+            moreChoices.has(k) ? moreChoices.delete(k) : moreChoices.add(k);
+            facets(base);
+            panel
+              .querySelector('[data-more="' + k + '"]')
+              ?.focus({ preventScroll: true });
+          };
+          choices.append(more);
+        }
         panel.append(group);
         for (const v of selected) {
           n++;
           const c = filterButton(k, v);
-          c.textContent = fields[k] + " · " + names(k, v) + " ×";
+          c.textContent = criteria[k] + " · " + names(k, v) + " ×";
           chips.append(c);
         }
       }
-      if (!panel.children.length)
+      if (panel.children.length === 1)
         panel.append(el("small", "No filter values for this search."));
       $("filters").textContent = n ? "Filters · " + n : "Filters";
       if (n || val("category") || val("search")) {
@@ -2869,7 +3338,7 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
       else hideToken();
       $("search").value = "";
       $("category").value = "";
-      $("category").hidden = section === "runtimes";
+      $("types").hidden = section === "runtimes";
       $("add").textContent =
         section === "models" ? "＋ Add model" : "＋ Add runtime";
       for (const n of ["models", "runtimes"])
@@ -3236,127 +3705,191 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
         filtered =
           q || val("category") || [...selections.values()].some((s) => s.size),
         noun = section === "models" ? "model" : "runtime";
-      const base = models.filter(
-        (m) =>
-          isEngine(m) === (section === "runtimes") &&
-          (!val("category") || val("category") === m.kind) &&
-          searchable(m, q),
+
+      const terms = searchTerms(q);
+      const all = models.filter(
+        (m) => isEngine(m) === (section === "runtimes"),
+      );
+      const category = val("category");
+      const hits = all.filter((m) => searchable(m, terms));
+      modelTypes(hits.filter((m) => passes(m)));
+      const base = hits.filter(
+        (m) => !category || category === libraryEntry(m).kind,
       );
       facets(base);
-      const sorted = base.filter((m) => passes(m)),
-        latest = (m) => m.files.reduce((n, f) => Math.max(n, f.modified), 0);
+      const sorted = base.filter((m) => passes(m));
       const sort = $("sort").selectedIndex;
-      sorted.sort((a, b) =>
-        sort === 2
-          ? latest(b) - latest(a)
-          : sort === 1
-            ? b.size - a.size
-            : (a.title || a.id).localeCompare(b.title || b.id),
-      );
+      const compare = new Intl.Collator(undefined, {
+        numeric: true,
+        sensitivity: "base",
+      }).compare;
+      sorted.sort((a, b) => {
+        const x = libraryEntry(a),
+          y = libraryEntry(b);
+        const first = [
+          0,
+          b.size - a.size,
+          y.latest - x.latest,
+          a.size - b.size,
+          x.latest - y.latest,
+          compare(y.name, x.name),
+          compare(x.kind, y.kind),
+        ][sort];
+        return first || compare(x.name, y.name) || compare(a.id, b.id);
+      });
+      const namesSeen = new Map();
+      for (const row of all) {
+        const { name } = libraryEntry(row);
+        namesSeen.set(name, (namesSeen.get(name) || 0) + 1);
+      }
+      $("found").textContent = filtered
+        ? sorted.length +
+          " of " +
+          all.length +
+          " shown · " +
+          bytes(sorted.reduce((sum, m) => sum + m.size, 0))
+        : "All " + (section === "models" ? "models and LoRAs" : "runtimes");
+      const dates = new Intl.DateTimeFormat(undefined, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      });
       for (const m of sorted) {
         const d = el("details", ""),
           s = el("summary", ""),
           label = el("div", "", "grow"),
           n = m.files.length;
         d.dataset.id = m.id;
-        d.open = open.has(m.id);
-        const ext = m.files.map((f) => f.name.split(".").pop().toLowerCase());
-        const kind = isEngine(m)
-          ? "RUN"
-          : m.kind === "tts"
-            ? "TTS"
-            : m.kind === "stt"
-              ? "STT"
-              : ext.includes("gguf")
-                ? "GGUF"
-                : ext.includes("safetensors")
-                  ? "SAFE"
-                  : ext.includes("onnx")
-                    ? "ONNX"
-                    : "FILES";
-        label.append(
-          el("strong", m.title || m.id),
-          el(
-            "div",
-            [
-              labels[m.kind],
-              m.producer || m.repo,
-              n + " file" + (n === 1 ? "" : "s"),
-              m.description,
-            ]
-              .filter(Boolean)
-              .join(" · "),
-            "muted",
-          ),
+        const { kind, name, creator, base, format, quant, latest, source } =
+          libraryEntry(m);
+        const title = el("strong", name);
+        title.title = m.id;
+        label.append(title);
+        const details = [
+          creator,
+          m.civitai?.version,
+          base,
+          ...quant.slice(0, 2),
+          ...format.slice(0, 2),
+        ];
+        const kindName =
+          {
+            language: "Language",
+            image: "Image",
+            video: "Video",
+            adapter: "LoRA",
+            runtime: "Runtime",
+            stt: "STT",
+            tts: "TTS",
+            draft: "Draft",
+            other: "Other",
+          }[kind] || "Other";
+        const badge = el("span", kindName, "typeLabel");
+        badge.dataset.kind = kind;
+        const sub = el(
+          "div",
+          [...new Set(details.filter(Boolean))].join(" · ") ||
+            m.repo ||
+            labels[m.kind],
+          "byline",
         );
-        if (m.inputs.length || m.outputs.length) {
-          const summary = (key) =>
-            m[key].map((v) => names(key, v)).join(" + ") || "Unknown";
-          label.append(
-            el("div", summary("inputs") + " → " + summary("outputs"), "io"),
-          );
-        }
-        const badge = el("span", kind, "badge");
-        const palette = {
-          RUN: ["#e3ebfe", "#234385"],
-          STT: ["#caeee8", "#185349"],
-          TTS: ["#ffe1dc", "#943823"],
-          GGUF: ["#ddf5d6", "#1b583e"],
-          SAFE: ["#eee6ff", "#58398f"],
-          ONNX: ["#ffebc7", "#764017"],
-          FILES: ["#dfecfc", "#25527b"],
-        };
-        badge.style.setProperty("--base", palette[kind][0]);
-        badge.style.setProperty("--ink", palette[kind][1]);
-        if (kind === "SAFE") badge.setAttribute("title", "SafeTensors");
-        s.append(badge, label, el("span", bytes(m.size), "muted"));
-        d.append(s);
-        const info = el("div", "", "file"),
-          edit = el("button", "Edit details");
-        edit.onclick = () => show(m);
-        info.append(
-          el(
-            "span",
-            (m.description ? m.description + " · " : "") +
-              m.id +
-              (m.revision ? " · " + m.revision.slice(0, 10) : ""),
-            "grow muted",
-          ),
-          edit,
-        );
-        if (m.hub) {
-          const connect = el("button", "Connect app");
-          connect.onclick = () => hubConnect(m);
-          info.append(connect);
-        }
-        d.append(info);
-        if (!isEngine(m)) {
-          d.append(memoryLine(m.files, m.kind));
-        }
+        sub.title = sub.textContent;
+        label.append(sub);
         if (
-          !isEngine(m) ||
-          m.tags.length ||
-          m.inputs.length ||
-          m.outputs.length
+          namesSeen.get(name) > 1 &&
+          name !== m.id &&
+          sub.textContent !== m.id
         )
-          detailsFor(m, d);
-        linked(m, d);
-        for (const f of m.files) {
-          const row = el("div", "", "file"),
-            a = el("a", f.name, "grow"),
-            copy = el("button", "Copy link");
-          a.href = f.url;
-          a.download = f.name.split("/").pop();
-          copy.onclick = async () => {
-            try {
-              await navigator.clipboard.writeText(a.href);
-              copy.textContent = "Copied";
-            } catch {
-              prompt("Copy download link", a.href);
-            }
-          };
-          row.append(a, el("small", bytes(f.size)), copy);
-          d.append(row);
+          label.append(el("small", m.id, "folderName"));
+        if (q && terms.length) {
+          const matched = m.files.find((f) =>
+            terms.some(
+              (w) =>
+                normalized(f.name).includes(w.text) &&
+                !normalized(name + " " + sub.textContent).includes(w.text),
+            ),
+          );
+          if (matched) label.append(el("small", matched.name, "folderName"));
+        }
+        const origin = el("div", "", "origin");
+        origin.append(
+          el("span", source),
+          el("small", latest ? dates.format(new Date(latest * 1000)) : ""),
+        );
+        const size = el("div", "", "diskSize");
+        size.append(
+          el("span", bytes(m.size)),
+          el("small", n + " file" + (n === 1 ? "" : "s")),
+        );
+        s.append(badge, label, origin, size);
+        d.append(s);
+        function expand() {
+          if (d.children.length > 1) return;
+          if (m.inputs.length || m.outputs.length) {
+            const summary = (key) =>
+              m[key].map((v) => names(key, v)).join(" + ") || "Unknown";
+            d.append(
+              el(
+                "div",
+                summary("inputs") + " → " + summary("outputs"),
+                "file io",
+              ),
+            );
+          }
+          const info = el("div", "", "file"),
+            edit = el("button", "Edit details");
+          edit.onclick = () => show(m);
+          info.append(
+            el(
+              "span",
+              (m.description ? m.description + " · " : "") +
+                m.id +
+                (m.revision ? " · " + m.revision.slice(0, 10) : ""),
+              "grow muted",
+            ),
+            edit,
+          );
+          if (m.hub) {
+            const connect = el("button", "Connect app");
+            connect.onclick = () => hubConnect(m);
+            info.append(connect);
+          }
+          d.append(info);
+          if (!isEngine(m)) {
+            d.append(memoryLine(m.files, m.kind));
+          }
+          if (
+            !isEngine(m) ||
+            m.tags.length ||
+            m.inputs.length ||
+            m.outputs.length
+          )
+            detailsFor(m, d);
+          linked(m, d);
+          for (const f of m.files) {
+            const row = el("div", "", "file"),
+              a = el("a", f.name, "grow"),
+              copy = el("button", "Copy link");
+            a.href = f.url;
+            a.download = f.name.split("/").pop();
+            copy.onclick = async () => {
+              try {
+                await navigator.clipboard.writeText(a.href);
+                copy.textContent = "Copied";
+              } catch {
+                prompt("Copy download link", a.href);
+              }
+            };
+            row.append(a, el("small", bytes(f.size)), copy);
+            d.append(row);
+          }
+        }
+        d.ontoggle = () => {
+          if (d.open) expand();
+        };
+        if (open.has(m.id)) {
+          d.open = true;
+          expand();
         }
         box.append(d);
       }
@@ -3406,13 +3939,18 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
         box.append(hint);
       }
       $("status").textContent =
-        sorted.length +
+        all.length +
         " " +
-        noun +
-        (sorted.length === 1 ? "" : "s") +
+        (section === "models"
+          ? all.length === 1
+            ? "item"
+            : "items"
+          : all.length === 1
+            ? "runtime"
+            : "runtimes") +
         " · " +
-        bytes(sorted.reduce((a, m) => a + m.size, 0)) +
-        " stored";
+        bytes(all.reduce((a, m) => a + m.size, 0)) +
+        " on NAS";
     }
     async function refresh() {
       try {
@@ -4454,6 +4992,20 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
     }
     $("sort").onchange = render;
     $("search").oninput = render;
+    document.addEventListener("keydown", (event) => {
+      if (
+        event.key === "/" &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !document.querySelector("dialog[open]") &&
+        !event.target.matches("input,textarea,select,[contenteditable]")
+      ) {
+        event.preventDefault();
+        $("search").focus();
+        $("search").select();
+      }
+    });
     $("source").onchange = () => {
       if (verifiedUpload || val("civiSource")) {
         uploads = [];

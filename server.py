@@ -16,7 +16,6 @@ import shutil
 import socket
 import ssl
 import stat
-import stat
 import threading
 import time
 from collections import Counter
@@ -396,6 +395,8 @@ def search_text(item):
     ]
     if item["kind"] in ("image", "video"):
         values.append("generation")
+    if item["kind"] == "adapter":
+        values.append("adapters")
     if item["kind"] == "stt":
         values.append("speech to text")
     if item["kind"] == "tts":
@@ -412,7 +413,31 @@ def search_text(item):
     return " ".join(values).casefold()
 
 
-def classify(name):
+def search_matches(item, query):
+    text = search_text(item)
+    words = query.casefold().split()
+    if all(word in text for word in words):
+        return True
+
+    # Match equivalent separators in titles, repository IDs and filenames.
+    def normalized(value):
+        return re.sub(r"[ ._/-]+", " ", value)
+
+    title = normalized(text)
+    return all(
+        word in text or (normalized(word).strip() and normalized(word) in title)
+        for word in words
+    )
+
+
+_ADAPTER_MARKER = re.compile(
+    r"(?:^|[^a-z0-9])(?:lo-?ras?|lycoris|locon|dora|adapter_model)(?:[^a-z0-9]|$)",
+    re.I,
+)
+_WEIGHT_FILES = (".safetensors", ".sft", ".gguf", ".ckpt", ".pt", ".pth", ".bin")
+
+
+def classify(name, files=()):
     if name.startswith("Runtime-"):
         return "runtime"
     for prefix, kind in (
@@ -428,6 +453,13 @@ def classify(name):
         return "tts"
     if name.endswith("-DFlash2"):
         return "draft"
+    # Preserve explicit types and task tags in catalog(). For loose SMB
+    # folders, do not treat a checkpoint bundled with a LoRA as an adapter.
+    weights = [f["name"] for f in files if f["name"].lower().endswith(_WEIGHT_FILES)]
+    if _ADAPTER_MARKER.search(name) or (
+        weights and all(_ADAPTER_MARKER.search(path) for path in weights)
+    ):
+        return "adapter"
     return "language"
 
 
@@ -633,7 +665,8 @@ def catalog(query, filters=None):
         item = dict(
             id=folder.name,
             kind=opts.get(
-                "kind", generation_kind(meta.get("tags")) or classify(folder.name)
+                "kind",
+                generation_kind(meta.get("tags")) or classify(folder.name, files),
             ),
             runtimes=opts.get("runtimes"),
             draft=opts.get("draft"),
@@ -680,11 +713,7 @@ def catalog(query, filters=None):
     return [
         g
         for g in resolved(groups)
-        if matches(g, filters or {})
-        and (
-            not query
-            or all(word in search_text(g) for word in query.casefold().split())
-        )
+        if matches(g, filters or {}) and (not query or search_matches(g, query))
     ]
 
 
@@ -2211,6 +2240,8 @@ def receive_upload(stream, length):
     if dest.exists():
         raise FileExistsError()
     metadata = {**settings(data), **model_info(data)}
+    if "title" in data:
+        metadata["title"] = clean_text(data["title"], 240)
     files = data["files"]
     if not isinstance(files, list) or not 0 < len(files) <= 10000:
         raise ValueError("Choose between 1 and 10,000 files")
@@ -2221,6 +2252,11 @@ def receive_upload(stream, length):
         size = entry["size"]
         if not isinstance(path, str) or type(size) is not int or size < 0:
             raise ValueError("Invalid file path or size")
+        if "sha256" in entry and (
+            not isinstance(entry["sha256"], str)
+            or not re.fullmatch("[a-fA-F0-9]{64}", entry["sha256"])
+        ):
+            raise ValueError("Invalid file SHA-256.")
         safe(name + "/" + path)
         if path.casefold() in seen:
             raise ValueError("Duplicate filename")
@@ -2228,13 +2264,14 @@ def receive_upload(stream, length):
         remaining -= size
     if remaining != 0:
         raise ValueError("File sizes do not match")
-    digest = None
     if "civitai" in data:
         if len(files) != 1 or "civiSource" in data:
             raise ValueError("Choose one file for the selected Civitai version.")
         info, expected, origin = civi_selection(data, for_upload=True)
         if expected["size"] != total:
             raise ValueError("Size mismatch. Choose the exact Civitai file.")
+        if files[0].get("sha256", expected["sha256"]).lower() != expected["sha256"]:
+            raise ValueError("SHA-256 differs from the selected Civitai file.")
         files = [expected]
         metadata = {
             **info["metadata"],
@@ -2242,7 +2279,6 @@ def receive_upload(stream, length):
             **metadata,
             "civitai": origin,
         }
-        digest = hashlib.sha256()
     elif "civiSource" in data:
         metadata["civiSource"] = civi_reference(data["civiSource"])
     space = TransferSpace(total)
@@ -2250,6 +2286,7 @@ def receive_upload(stream, length):
     stage.mkdir(mode=0o700)
     try:
         for entry in files:
+            digest = hashlib.sha256() if "sha256" in entry else None
             parts = entry["name"].split("/")
             fd = os.open(stage, os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
@@ -2274,9 +2311,14 @@ def receive_upload(stream, length):
                         if digest is not None:
                             digest.update(chunk)
                         remaining -= len(chunk)
-                    if digest is not None and digest.hexdigest() != expected["sha256"]:
+                    if (
+                        digest is not None
+                        and digest.hexdigest() != entry["sha256"].lower()
+                    ):
                         raise ValueError(
                             "SHA-256 mismatch. Choose the exact Civitai file."
+                            if "civitai" in data
+                            else "SHA-256 mismatch. Check the uploaded file and retry."
                         )
             finally:
                 os.close(fd)
@@ -2368,9 +2410,20 @@ class Handler(BaseHTTPRequestHandler):
     def studio_civitai(self, data):
         """Use site-specific accounts without exposing their keys to clients."""
         if data == {}:
+            try:
+                free = shutil.disk_usage(ROOT).free
+            except OSError:
+                # A share error should not prevent authenticated metadata lookups.
+                free = None
             return self.send(
                 {site: bool(civi_key(site)) for site in CIVI_SITES}
-                | {"workflowFiles": True, "generationData": True}
+                | {
+                    "workflowFiles": True,
+                    "generationData": True,
+                    "uploadHashes": True,
+                    "freeBytes": free,
+                    "reserveBytes": RESERVE,
+                }
             )
         site = data.get("site")
         if site not in CIVI_SITES or not civi_key(site):

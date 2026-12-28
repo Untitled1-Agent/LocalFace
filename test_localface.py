@@ -570,9 +570,13 @@ class Library(unittest.TestCase):
             ),
             patch.object(server, "upstream") as upstream,
         ):
+            with patch.object(server.shutil, "disk_usage", return_value=SimpleNamespace(free=123456)):
+                caps = json.loads(self.browser(action, {}, cookie)[2])
             self.assertEqual(
-                json.loads(self.browser(action, {}, cookie)[2]),
-                dict(zip(server.CIVI_SITES, [False, True])) | {"workflowFiles": True, "generationData": True},
+                caps,
+                dict(zip(server.CIVI_SITES, [False, True]))
+                | dict(workflowFiles=True, generationData=True, uploadHashes=True,
+                       freeBytes=123456, reserveBytes=server.RESERVE),
             )
             req = dict(site=server.CIVI_SITES[0], kind="version", id=23)
             self.assertEqual(self.browser(action, req, cookie)[0], 400)
@@ -670,9 +674,13 @@ class Library(unittest.TestCase):
             patch.object(server, "civi_key", return_value="fixture"),
             patch.object(server, "upstream") as upstream,
         ):
+            with patch.object(server.shutil, "disk_usage", side_effect=OSError):
+                caps = json.loads(self.get(route, admin, {})[1])
             self.assertEqual(
-                json.loads(self.get(route, admin, {})[1]),
-                {site: True for site in server.CIVI_SITES} | {"workflowFiles": True, "generationData": True},
+                caps,
+                {site: True for site in server.CIVI_SITES}
+                | dict(workflowFiles=True, generationData=True, uploadHashes=True,
+                       freeBytes=None, reserveBytes=server.RESERVE),
             )
             for site in server.CIVI_SITES:
                 req = dict(site=site, kind="image", id=7)
@@ -1130,6 +1138,66 @@ class Library(unittest.TestCase):
             self.assertEqual(item["license"], "")
             self.assertIn("landscape", item["tags"])
             self.assertTrue(item["hub"]["id"].startswith("localface/"))
+
+    def test_catalog_adapter_discovery(self):
+        for folder, files in (
+            ("LoRAs", ["cinematic.safetensors"]),
+            ("Brushes", ["blue-lora.safetensors", "README.md"]),
+            ("Studio", ["adapter_model.safetensors", "adapter_config.json"]),
+            ("Mixed", ["model.safetensors", "detail_lora.safetensors"]),
+            ("Floral", ["floral.safetensors"]),
+        ):
+            root = server.ROOT / folder
+            root.mkdir()
+            for filename in files:
+                (root / filename).write_bytes(b"fixture")
+        self.assertEqual(
+            {item["id"] for item in server.catalog("adapters")},
+            {"LoRAs", "Brushes", "Studio"},
+        )
+        self.assertEqual(server.catalog("blue_lora")[0]["id"], "Brushes")
+        server.save_meta(server.ROOT / "Brushes", dict(kind="image"))
+        self.assertEqual(server.catalog("blue-lora")[0]["kind"], "image")
+
+    def test_studio_upload_checksum(self):
+        import hashlib
+
+        _, header, _ = self.browser("login", {"key": server.KEY})
+        cookie = header.split(";")[0]
+        files = [
+            dict(
+                name="detail.safetensors",
+                size=3,
+                sha256=hashlib.sha256(b"abc").hexdigest(),
+            ),
+            dict(name="notes.txt", size=2, sha256=hashlib.sha256(b"de").hexdigest()),
+        ]
+
+        def send(body):
+            frame = json.dumps(
+                dict(
+                    id="Studio-123",
+                    title="Detail Brush",
+                    kind="adapter",
+                    civiSource="https://civitai.red/models/7?modelVersionId=22",
+                    files=files,
+                )
+            ).encode()
+            return self.browser(
+                "upload", f"{len(frame):08d}".encode() + frame + body, cookie
+            )[0]
+
+        for body in (b"axcde", b"abcdx"):
+            self.assertEqual(send(body), 400)
+            self.assertFalse((server.ROOT / "Studio-123").exists())
+            self.assertFalse(list(server.ROOT.glob(".localface-import-*")))
+        self.assertEqual(send(b"abcde"), 201)
+        item = server.catalog("Detail-Brush")[0]
+        self.assertEqual(item["kind"], "adapter")
+        self.assertEqual(item["title"], "Detail Brush")
+        self.assertEqual(
+            item["civiSource"], "https://civitai.red/models/7?modelVersionId=22"
+        )
 
     def test_civi_device_upload(self):
         import hashlib
