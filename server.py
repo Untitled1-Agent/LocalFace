@@ -701,7 +701,9 @@ CIVI = "https://civitai.com"
 CIVI_SITES = (CIVI, "https://civitai.red")
 CIVI_DIR = Path(__file__).resolve().parent
 CIVI_ROUTE = re.compile(
-    r"https://civitai\.(?:com|red)/api/(?:v1/images\?imageId=[1-9][0-9]{0,11}&withMeta=true&nsfw=X|v1/(?:models|model-versions)/[1-9][0-9]*|download/models/[1-9][0-9]*\?fileId=[1-9][0-9]*)"
+    r"https://civitai\.(?:com|red)/api/(?:"
+    r"trpc/image\.getGenerationData\?input=%7B%22json%22%3A%7B%22id%22%3A[1-9][0-9]{0,11}%7D%7D|"
+    r"v1/images\?imageId=[1-9][0-9]{0,11}&withMeta=true&nsfw=X|v1/(?:models|model-versions)/[1-9][0-9]*|download/models/[1-9][0-9]*\?fileId=[1-9][0-9]*)"
 )
 CIVI_ACCESS = "Civitai requires public download access or an authorized API key for this site. Check Admin. Upload a file you have permission to use instead. Never paste credentials."
 CIVI_LINK = "Paste a public Civitai model, version or download link without tokens or extra parameters."
@@ -2338,12 +2340,75 @@ class Handler(BaseHTTPRequestHandler):
         if data == {}:
             return self.send(
                 {site: bool(civi_key(site)) for site in CIVI_SITES}
-                | {"workflowFiles": True}
+                | {"workflowFiles": True, "generationData": True}
             )
         site = data.get("site")
         if site not in CIVI_SITES or not civi_key(site):
             raise ValueError("Configure the selected site's API key in LocalFace.")
         number = public_id(data["id"])
+        if data.get("kind") == "generation":
+            # Use only the requested site's key and a locally constructed ID query.
+            encoded = quote(
+                json.dumps({"json": {"id": number}}, separators=(",", ":")), safe=""
+            )
+            url = f"{site}/api/trpc/image.getGenerationData?input={encoded}"
+            try:
+                with upstream(url, account=True) as response:
+                    body = response.read(2_000_001)
+                if len(body) > 2_000_000:
+                    return self.send({"status": "tooLarge"})
+                details = json.loads(body)["result"]["data"]["json"]
+                if not isinstance(details, dict) or details.get("type") not in (
+                    "image",
+                    "video",
+                ):
+                    return self.send({"status": "unavailable"})
+                resources = []
+                for item in (details.get("resources") or [])[:100]:
+                    if (
+                        not isinstance(item, dict)
+                        or item.get("imageId", number) != number
+                    ):
+                        continue
+                    resources.append(
+                        {
+                            key: item[key]
+                            for key in (
+                                "modelVersionId",
+                                "versionId",
+                                "modelId",
+                                "modelName",
+                                "versionName",
+                                "modelType",
+                                "baseModel",
+                                "strength",
+                            )
+                            if key in item and type(item[key]) in (int, float, str)
+                        }
+                    )
+                meta = details.get("meta")
+                result = dict(
+                    status="ok",
+                    id=number,
+                    type=details["type"],
+                    resources=resources,
+                    meta=meta if isinstance(meta, dict) else {},
+                )
+                if len(json.dumps(result, allow_nan=False)) > 2_000_000:
+                    return self.send({"status": "tooLarge"})
+            except ValueError as exc:
+                return self.send(
+                    {"status": "denied" if str(exc) == CIVI_ACCESS else "unavailable"}
+                )
+            except (
+                OSError,
+                http.client.HTTPException,
+                KeyError,
+                TypeError,
+                RecursionError,
+            ):
+                return self.send({"status": "unavailable"})
+            return self.send(result)
         if data.get("kind") == "image":
             url = f"{site}/api/v1/images?imageId={number}&withMeta=true&nsfw=X"
             with upstream(url, account=True) as response:

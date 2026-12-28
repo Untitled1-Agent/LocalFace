@@ -504,7 +504,7 @@ class Library(unittest.TestCase):
         ):
             self.assertEqual(
                 json.loads(self.browser(action, {}, cookie)[2]),
-                dict(zip(server.CIVI_SITES, [False, True])) | {"workflowFiles": True},
+                dict(zip(server.CIVI_SITES, [False, True])) | {"workflowFiles": True, "generationData": True},
             )
             req = dict(site=server.CIVI_SITES[0], kind="version", id=23)
             self.assertEqual(self.browser(action, req, cookie)[0], 400)
@@ -534,6 +534,64 @@ class Library(unittest.TestCase):
             self.assertEqual(code, 200)
             self.assertEqual(json.loads(body)["items"][0]["meta"]["steps"], 12)
 
+    def test_generation_data(self):
+        from io import BytesIO
+
+        route = "/api/studio-civitai"
+        admin = {"X-Admin-Key": server.KEY}
+        with (
+            patch.object(server, "civi_key", return_value="fixture"),
+            patch.object(server, "upstream") as request,
+        ):
+            for site in server.CIVI_SITES:
+                req = dict(site=site, kind="generation", id=17)
+                self.assertEqual(self.get(route, data=req)[0], 403)
+                resources = [
+                    dict(
+                        imageId=17,
+                        modelVersionId=22,
+                        strength=0,
+                        modelType="LORA",
+                        unused=True,
+                    ),
+                    dict(imageId=18, modelVersionId=23),
+                ]
+                payload = dict(type="video", resources=resources, meta=dict(steps=12))
+                request.return_value = BytesIO(
+                    json.dumps(dict(result=dict(data=dict(json=payload)))).encode()
+                )
+                code, body = self.get(route, admin, req)
+                self.assertEqual(code, 200)
+                self.assertEqual(
+                    json.loads(body),
+                    dict(
+                        status="ok",
+                        type="video",
+                        id=17,
+                        resources=[
+                            dict(modelVersionId=22, strength=0, modelType="LORA")
+                        ],
+                        meta=dict(steps=12),
+                    ),
+                )
+                url = (
+                    site
+                    + "/api/trpc/image.getGenerationData?input=%7B%22json%22%3A%7B%22id%22%3A17%7D%7D"
+                )
+                request.assert_called_with(url, account=True)
+                self.assertTrue(server.CIVI_ROUTE.fullmatch(url))
+                self.assertFalse(server.CIVI_ROUTE.fullmatch(url + "&extra=1"))
+                request.side_effect = ValueError(server.CIVI_ACCESS)
+                self.assertEqual(
+                    json.loads(self.get(route, admin, req)[1]), {"status": "denied"}
+                )
+                request.side_effect = None
+                request.return_value = BytesIO(b"{}")
+                self.assertEqual(
+                    json.loads(self.get(route, admin, req)[1]),
+                    {"status": "unavailable"},
+                )
+
     def test_studio_civitai(self):
         from io import BytesIO
 
@@ -546,7 +604,7 @@ class Library(unittest.TestCase):
         ):
             self.assertEqual(
                 json.loads(self.get(route, admin, {})[1]),
-                {site: True for site in server.CIVI_SITES} | {"workflowFiles": True},
+                {site: True for site in server.CIVI_SITES} | {"workflowFiles": True, "generationData": True},
             )
             for site in server.CIVI_SITES:
                 req = dict(site=site, kind="image", id=7)
