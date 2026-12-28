@@ -800,6 +800,13 @@ def civi_reference(raw):
     return link
 
 
+class CivitaiHTTPError(ValueError):
+    def __init__(self, status, message, redirected=False):
+        super().__init__(message)
+        self.status = status
+        self.source = "download host" if redirected else "Civitai"
+
+
 def civi_api(endpoint, origin=CIVI):
     try:
         with upstream(origin + "/api/v1/" + endpoint, account=True) as response:
@@ -808,7 +815,7 @@ def civi_api(endpoint, origin=CIVI):
             raise ValueError()
         return result
     except (OSError, ValueError, http.client.HTTPException) as exc:
-        if str(exc) == CIVI_ACCESS:
+        if isinstance(exc, CivitaiHTTPError) or str(exc) == CIVI_ACCESS:
             raise
         raise ValueError(
             "Civitai model or version unavailable. Check the public link, access and network connection."
@@ -1076,10 +1083,12 @@ def upstream(url, *, official=False, account=False):
             return res
         if civitai and res.status in (401, 402, 403, 451):
             res.close()
-            raise ValueError(CIVI_ACCESS)
+            raise CivitaiHTTPError(res.status, CIVI_ACCESS, hop > 0)
         location = res.getheader("Location")
         res.close()
         if res.status not in (301, 302, 303, 307, 308) or not location:
+            if civitai:
+                raise CivitaiHTTPError(res.status, "The file or version request failed.", hop > 0)
             raise ValueError(
                 f"Upstream HTTP {res.status}. Check the public URL or repository."
             )
@@ -2474,16 +2483,23 @@ class Handler(BaseHTTPRequestHandler):
                 studio_workflow(site, version, file, data.get("sha")),
                 kind="application/octet-stream",
             )
+        if not file or file.get("type") not in ("Model", "Diffusion Model"):
+            raise ValueError("Selected model file unavailable. Review the version again.")
+        # Match Studio's tensor formats. Studio verifies the downloaded digest
+        # and parses weights with its format-specific validators before use.
+        name = str(file.get("name") or "").lower()
+        kind = str((version.get("model") or {}).get("type") or "").lower()
+        if not name.endswith((".safetensors", ".sft", ".gguf", ".ckpt", ".pt", ".pth", ".bin")):
+            raise ValueError("Unsupported model file format.")
+        if name.endswith(".gguf") and kind in ("lora", "locon", "lycoris", "dora"):
+            raise ValueError("GGUF LoRAs are not supported.")
+        if any(file.get(k) != "Success" for k in ("virusScanResult", "pickleScanResult")):
+            raise ValueError("Civitai has not confirmed both file scans.")
         if not (
-            file
-            and file.get("type") in ("Model", "Diffusion Model")
-            and file["name"].lower().endswith(".safetensors")
-            and file.get("virusScanResult") == "Success"
-            and file.get("pickleScanResult") == "Success"
-            and re.fullmatch("[a-f0-9]{64}", data.get("sha", ""))
-            and file["hashes"]["SHA256"].lower() == data["sha"]
+            re.fullmatch("[a-f0-9]{64}", data.get("sha", ""))
+            and str((file.get("hashes") or {}).get("SHA256", "")).lower() == data["sha"]
         ):
-            raise ValueError("Review the selected SafeTensors file again.")
+            raise ValueError("File checksum changed. Review the version again.")
         size = round(float(file["sizeKB"]) * 1024)
         if not 0 < size <= 24 * 1024**3:
             raise ValueError("Unsupported file size.")
@@ -2998,6 +3014,11 @@ class Handler(BaseHTTPRequestHandler):
             TASK = {"state": "starting"}
             threading.Thread(target=download, args=(data,), daemon=True).start()
             return self.send(TASK, 202)
+        except CivitaiHTTPError as e:
+            return self.send(
+                dict(error=str(e), upstreamStatus=e.status, upstreamSource=e.source),
+                502,
+            )
         except Exception as e:
             return self.send(
                 {

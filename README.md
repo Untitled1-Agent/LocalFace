@@ -61,7 +61,7 @@ License and openness are independent. Use an SPDX identifier or the exact custom
 
 ## Civitai
 
-The regular Unraid update includes authenticated Studio lookups for image and video generation data, model versions, verified SafeTensors transfers and scanned JSON or ZIP workflows up to 5 MiB. An exact image or video ID requests metadata across the ratings available to the account. Studio controls media previews separately. Sign in to Studio with LocalFace and configure the account for each site below. Existing keys survive updates. Studio uses the matching site's account through an administrator session. A configured key does not guarantee that a creator published their workflow or that Civitai returns it.
+The regular Unraid update includes authenticated Studio lookups for image and video generation data, model versions, verified SafeTensors, SFT, GGUF checkpoint and tensor-only PyTorch transfers and scanned JSON or ZIP workflows up to 5 MiB. An exact image or video ID requests metadata across the ratings available to the account. Studio controls media previews separately. Sign in to Studio with LocalFace and configure the account for each site below. Existing keys survive updates. Studio uses the matching site's account through an administrator session. A configured key does not guarantee that a creator published their workflow or that Civitai returns it.
 
 Studio can request the separate Generation Data resource list for an image or video on either site. The NAS sends the configured key only to the matching site. If the site denies media read access or omits credits, Studio can still use the standard media record. No browser cookies or additional credentials are required by LocalFace.
 

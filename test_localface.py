@@ -661,6 +661,43 @@ class Library(unittest.TestCase):
                 400,
             )
 
+    def test_studio_weight_formats_and_errors(self):
+        from io import BytesIO
+
+        route = "/api/studio-civitai"
+        admin = {"X-Admin-Key": server.KEY}
+        payload = b"GGUF" + bytes(8)
+        sha = server.hashlib.sha256(payload).hexdigest()
+        with (
+            patch.object(server, "civi_key", return_value="fixture"),
+            patch.object(server, "upstream") as upstream,
+        ):
+            for site in server.CIVI_SITES:
+                req = dict(site=site, kind="file", id=7, fileId=23, sha=sha)
+                file = dict(id=23, type="Diffusion Model", hashes=dict(SHA256=sha),
+                            sizeKB=len(payload)/1024, virusScanResult="Success",
+                            pickleScanResult="Success")
+                def metadata(**changes):
+                    return BytesIO(json.dumps(dict(id=7, files=[dict(file, **changes)])).encode())
+
+                for ext in ("GGUF", "sft", "ckpt", "pt", "pth", "bin"):
+                    stream = BytesIO(payload)
+                    stream.getheader = lambda name, default: default
+                    upstream.side_effect = [metadata(name="video."+ext), stream]
+                    self.assertEqual(self.get(route, admin, req), (200, payload))
+                    upstream.assert_called_with(site + "/api/download/models/7?fileId=23", account=True)
+                file["name"] = "video.gguf"
+                for change in (dict(name="file.exe"), dict(virusScanResult="Pending"),
+                               dict(pickleScanResult="Danger"), dict(hashes={}), dict(id=22)):
+                    upstream.side_effect = [metadata(**change)]
+                    self.assertEqual(self.get(route, admin, req)[0], 400)
+                for code in (403, 429):
+                    upstream.side_effect = [metadata(), server.CivitaiHTTPError(code, "Denied")]
+                    status, body = self.get(route, admin, req)
+                    self.assertEqual(status, 502)
+                    self.assertEqual(json.loads(body)["upstreamStatus"], code)
+                    self.assertEqual(json.loads(body)["upstreamSource"], "Civitai")
+
     def test_studio_workflow_files(self):
         from io import BytesIO
         from zipfile import ZipFile
