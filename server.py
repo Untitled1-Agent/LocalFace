@@ -701,7 +701,7 @@ CIVI = "https://civitai.com"
 CIVI_SITES = (CIVI, "https://civitai.red")
 CIVI_DIR = Path(__file__).resolve().parent
 CIVI_ROUTE = re.compile(
-    r"https://civitai\.(?:com|red)/api/(?:v1/images\?imageId=[1-9][0-9]{0,11}&withMeta=true&browsingLevel=1|v1/(?:models|model-versions)/[1-9][0-9]*|download/models/[1-9][0-9]*\?fileId=[1-9][0-9]*)"
+    r"https://civitai\.(?:com|red)/api/(?:v1/images\?imageId=[1-9][0-9]{0,11}&withMeta=true&nsfw=X|v1/(?:models|model-versions)/[1-9][0-9]*|download/models/[1-9][0-9]*\?fileId=[1-9][0-9]*)"
 )
 CIVI_ACCESS = "Civitai requires public download access or an authorized API key for this site. Check Admin. Upload a file you have permission to use instead. Never paste credentials."
 CIVI_LINK = "Paste a public Civitai model, version or download link without tokens or extra parameters."
@@ -900,7 +900,7 @@ def civi_lookup(raw, *, for_upload=False):
         raise ValueError(CIVI_ACCESS)
     files = []
     for f in version["files"]:
-        if f.get("type") != "Model":
+        if f.get("type") not in ("Model", "Diffusion Model"):
             continue
         file_id = public_id(f["id"])
         fields = {**(f.get("metadata") or {}), "fileId": file_id, "type": f["type"]}
@@ -2262,6 +2262,50 @@ def receive_upload(stream, length):
             shutil.rmtree(stage)
 
 
+def studio_workflow(site, version, file, sha):
+    """Verify a bounded Civitai workflow download before returning any bytes."""
+    from io import BytesIO
+    from zipfile import is_zipfile
+
+    limit = 5 * 1024**2
+    model = version.get("model") or {}
+    file = file or {}
+    name = str(file.get("name", "")).lower()
+    size = file.get("sizeKB")
+    hashes = file.get("hashes")
+    if not (
+        (
+            str(model.get("type", "")).lower() in ("workflow", "workflows")
+            or str(file.get("type", "")).lower() == "workflow"
+        )
+        and name.endswith((".json", ".zip"))
+        and file.get("virusScanResult") == "Success"
+        and type(size) in (float, int)
+        and 0 < size <= limit / 1024
+        and isinstance(sha, str)
+        and re.fullmatch("[a-f0-9]{64}", sha)
+        and isinstance(hashes, dict)
+        and str(hashes.get("SHA256", "")).lower() == sha
+    ):
+        raise ValueError("Choose a verified JSON or ZIP workflow up to 5 MiB.")
+    number, file_id = public_id(version["id"]), public_id(file["id"])
+    url = f"{site}/api/download/models/{number}?fileId={file_id}"
+    with upstream(url, account=True) as response:
+        body = response.read(limit + 1)
+    if len(body) > limit or hashlib.sha256(body).hexdigest() != sha:
+        raise ValueError("Workflow size or checksum changed. Review the file again.")
+    if name.endswith(".zip"):
+        valid = is_zipfile(BytesIO(body))
+    else:
+        try:
+            valid = isinstance(json.loads(body), dict)
+        except (ValueError, RecursionError):
+            valid = False
+    if not valid:
+        raise ValueError("The workflow does not match its file format.")
+    return body
+
+
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
@@ -2292,13 +2336,16 @@ class Handler(BaseHTTPRequestHandler):
     def studio_civitai(self, data):
         """Use site-specific accounts without exposing their keys to clients."""
         if data == {}:
-            return self.send({site: bool(civi_key(site)) for site in CIVI_SITES})
+            return self.send(
+                {site: bool(civi_key(site)) for site in CIVI_SITES}
+                | {"workflowFiles": True}
+            )
         site = data.get("site")
         if site not in CIVI_SITES or not civi_key(site):
             raise ValueError("Configure the selected site's API key in LocalFace.")
         number = public_id(data["id"])
         if data.get("kind") == "image":
-            url = f"{site}/api/v1/images?imageId={number}&withMeta=true&browsingLevel=1"
+            url = f"{site}/api/v1/images?imageId={number}&withMeta=true&nsfw=X"
             with upstream(url, account=True) as response:
                 body = response.read(2_000_001)
             if len(body) > 2_000_000:
@@ -2311,13 +2358,12 @@ class Handler(BaseHTTPRequestHandler):
                         for r in rows
                         if isinstance(r, dict)
                         and r.get("id") == number
-                        and not r.get("nsfw")
-                        and r.get("browsingLevel", 1) == 1
+                        and r.get("type", "image") in ("image", "video")
                     ]
                 }
             )
-        if data.get("kind") not in ("version", "file"):
-            raise ValueError("Choose image, version or file.")
+        if data.get("kind") not in ("version", "file", "workflow"):
+            raise ValueError("Choose image, version, file or workflow.")
         version = civi_api("model-versions/" + str(number), site)
         if version.get("id") != number:
             raise ValueError("Version changed.")
@@ -2350,10 +2396,22 @@ class Handler(BaseHTTPRequestHandler):
                 )
             )
         file_id = public_id(data["fileId"])
-        file = next((f for f in version["files"] if f["id"] == file_id), None)
+        file = next(
+            (
+                f
+                for f in version.get("files", [])
+                if isinstance(f, dict) and f.get("id") == file_id
+            ),
+            None,
+        )
+        if data["kind"] == "workflow":
+            return self.send(
+                studio_workflow(site, version, file, data.get("sha")),
+                kind="application/octet-stream",
+            )
         if not (
             file
-            and file.get("type") == "Model"
+            and file.get("type") in ("Model", "Diffusion Model")
             and file["name"].lower().endswith(".safetensors")
             and file.get("virusScanResult") == "Success"
             and file.get("pickleScanResult") == "Success"

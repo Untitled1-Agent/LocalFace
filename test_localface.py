@@ -504,7 +504,7 @@ class Library(unittest.TestCase):
         ):
             self.assertEqual(
                 json.loads(self.browser(action, {}, cookie)[2]),
-                dict(zip(server.CIVI_SITES, [False, True])),
+                dict(zip(server.CIVI_SITES, [False, True])) | {"workflowFiles": True},
             )
             req = dict(site=server.CIVI_SITES[0], kind="version", id=23)
             self.assertEqual(self.browser(action, req, cookie)[0], 400)
@@ -546,7 +546,7 @@ class Library(unittest.TestCase):
         ):
             self.assertEqual(
                 json.loads(self.get(route, admin, {})[1]),
-                {site: True for site in server.CIVI_SITES},
+                {site: True for site in server.CIVI_SITES} | {"workflowFiles": True},
             )
             for site in server.CIVI_SITES:
                 req = dict(site=site, kind="image", id=7)
@@ -554,16 +554,21 @@ class Library(unittest.TestCase):
                     json.dumps(
                         dict(
                             items=[
-                                dict(id=7, meta=dict(prompt="lake")),
+                                dict(
+                                    id=7,
+                                    type="video",
+                                    browsingLevel=2,
+                                    meta=dict(prompt="lake"),
+                                ),
                                 dict(id=8),
-                                dict(id=7, nsfw=True),
+                                dict(id=7, type="audio"),
                             ]
                         )
                     ).encode()
                 )
                 result = json.loads(self.get(route, admin, req)[1])
                 self.assertEqual(len(result["items"]), 1)
-                url = site + "/api/v1/images?imageId=7&withMeta=true&browsingLevel=1"
+                url = site + "/api/v1/images?imageId=7&withMeta=true&nsfw=X"
                 self.assertTrue(server.CIVI_ROUTE.fullmatch(url))
                 upstream.assert_called_with(url, account=True)
                 payload = b"fixture"
@@ -573,7 +578,7 @@ class Library(unittest.TestCase):
                     files=[
                         dict(
                             id=23,
-                            type="Model",
+                            type="Model" if site == server.CIVI else "Diffusion Model",
                             name="a.safetensors",
                             virusScanResult="Success",
                             pickleScanResult="Success",
@@ -597,6 +602,75 @@ class Library(unittest.TestCase):
                 self.get(route, admin, dict(req, site="https://invalid.example"))[0],
                 400,
             )
+
+    def test_studio_workflow_files(self):
+        from io import BytesIO
+        from zipfile import ZipFile
+
+        route = "/api/studio-civitai"
+        admin = {"X-Admin-Key": server.KEY}
+        site = server.CIVI_SITES[0]
+        graph = b'{"nodes":[]}'
+        archive = BytesIO()
+        with ZipFile(archive, "w") as out:
+            out.writestr("workflow.json", graph)
+        with (
+            patch.object(server, "civi_key", return_value="fixture"),
+            patch.object(server, "civi_api") as metadata,
+            patch.object(server, "upstream") as upstream,
+        ):
+            for payload, name, model_kind, kind in [
+                (graph, "graph.JSON", "Checkpoint", "Workflow"),
+                (archive.getvalue(), "graph.zip", "Workflow", "Model"),
+            ]:
+                sha = server.hashlib.sha256(payload).hexdigest()
+                req = dict(site=site, kind="workflow", id=7, fileId=23, sha=sha)
+                file = dict(
+                    id=23,
+                    type=kind,
+                    name=name,
+                    sizeKB=len(payload) / 1024,
+                    virusScanResult="Success",
+                    hashes=dict(SHA256=sha.upper()),
+                )
+                version = dict(id=7, model=dict(type=model_kind), files=[file])
+                metadata.return_value = version
+                upstream.return_value = BytesIO(payload)
+                self.assertEqual(self.get(route, data=req)[0], 403)
+                self.assertEqual(self.get(route, admin, req), (200, payload))
+                metadata.assert_called_with("model-versions/7", site)
+                upstream.assert_called_with(
+                    site + "/api/download/models/7?fileId=23", account=True
+                )
+            upstream.reset_mock()
+            for changes in [
+                dict(name="model.safetensors"),
+                dict(sizeKB=5121),
+                dict(sizeKB=0),
+                dict(virusScanResult="Pending"),
+                dict(hashes={}),
+                dict(id=24),
+            ]:
+                metadata.return_value = dict(version, files=[dict(file, **changes)])
+                self.assertEqual(self.get(route, admin, req)[0], 400)
+            metadata.return_value = dict(version, model=dict(type="Checkpoint"))
+            self.assertEqual(self.get(route, admin, req)[0], 400)
+            metadata.return_value = version
+            for changes in [
+                dict(sha=sha.upper()),
+                dict(sha="0" * 64),
+                dict(fileId=True),
+            ]:
+                self.assertEqual(self.get(route, admin, dict(req, **changes))[0], 400)
+            upstream.assert_not_called()
+            for invalid in [b"bad zip", b"0" * (5 * 1024**2 + 1)]:
+                bad_sha = server.hashlib.sha256(invalid).hexdigest()
+                file["hashes"]["SHA256"] = bad_sha
+                upstream.return_value = BytesIO(invalid)
+                self.assertEqual(self.get(route, admin, dict(req, sha=bad_sha))[0], 400)
+            file["hashes"]["SHA256"] = sha
+            upstream.return_value = BytesIO(payload + b"changed")
+            self.assertEqual(self.get(route, admin, req)[0], 400)
 
     def test_civi_key_scope(self):
         resolve = server.socket.getaddrinfo
