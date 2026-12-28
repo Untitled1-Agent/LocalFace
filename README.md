@@ -61,6 +61,8 @@ License and openness are independent. Use an SPDX identifier or the exact custom
 
 ## Civitai
 
+The regular Unraid update includes authenticated Studio lookups for image and video generation data, model versions and verified SafeTensors transfers. Sign in to Studio with LocalFace and configure the account for each site below. Existing keys survive updates. Studio uses the matching site's account through an administrator session. A configured key does not guarantee that a creator published their workflow or that Civitai returns it.
+
 Paste a model page from `civitai.com` or `civitai.red`, for example `https://civitai.com/models/123/name` with an optional `?modelVersionId=456`, a `/model-versions/456` link or an `/api/download/models/456?fileId=789` link. Without a version, the preview starts with the first public version listed by Civitai. Change it in the version selector. With multiple matching weight files, select one. The download link filters `type=Model`, `format`, `size` and `fp` are respected. LocalFace checks that the preview is current before downloading and verifies the selected file's size and SHA-256. Only public model files with both values are supported. Never paste credentials in a link.
 
 **Downloads that require an account.** Create an API key in your Civitai account settings. Use the narrowest permissions available for model downloads. On an existing NAS, update LocalFace first. Run this in the Unraid web console.
@@ -69,7 +71,7 @@ Paste a model page from `civitai.com` or `civitai.red`, for example `https://civ
 curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/install.sh | bash -s -- --civitai
 ```
 
-Choose `com`, `red` or explicitly `both`, then paste the API key at the hidden prompt. For separate keys, run once per domain. Open **Admin → Civitai downloads** to see which sites have a key. The status shows presence only. Retry your model link to check access. LocalFace sends a bearer header on the first HTTPS request for each model, version and file on the selected site. Redirects and ordinary direct links receive no key. This supports sign-in requirements on published, downloadable public versions. Paid access, private versions and generation-only restrictions still apply. LocalFace never buys content.
+Choose `com`, `red` or explicitly `both`, then paste the API key at the hidden prompt. For separate keys, run once per domain. Open **Admin → Civitai downloads and Studio metadata** to see which sites have a key. The status shows presence only. Retry your model link to check access. LocalFace sends a bearer header on the first HTTPS request for each model, version and file on the selected site. Redirects and ordinary direct links receive no key. This supports sign-in requirements on published, downloadable public versions. Paid access, private versions and generation-only restrictions still apply. LocalFace never buys content.
 
 Run the command again to rotate a key. Append `com --remove`, `red --remove` or `both --remove` after `--civitai` to remove local access. Changes apply to new requests without restarting. Revoke a compromised key at Civitai. Keep the NAS appdata share and backups private. The original installer uses `appdata/localface/web/.civitai.com.key` and `.civitai.red.key`, readable by UID 99 (mode 0400). Other trusted processes with that UID and filesystem access can read them. Every LocalFace administrator can request downloads. LAN readers can access saved models and metadata.
 

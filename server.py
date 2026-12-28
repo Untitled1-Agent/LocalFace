@@ -701,7 +701,7 @@ CIVI = "https://civitai.com"
 CIVI_SITES = (CIVI, "https://civitai.red")
 CIVI_DIR = Path(__file__).resolve().parent
 CIVI_ROUTE = re.compile(
-    r"https://civitai\.(?:com|red)/api/(?:v1/(?:models|model-versions)/[1-9][0-9]*|download/models/[1-9][0-9]*\?fileId=[1-9][0-9]*)"
+    r"https://civitai\.(?:com|red)/api/(?:v1/images\?imageId=[1-9][0-9]{0,11}&withMeta=true&browsingLevel=1|v1/(?:models|model-versions)/[1-9][0-9]*|download/models/[1-9][0-9]*\?fileId=[1-9][0-9]*)"
 )
 CIVI_ACCESS = "Civitai requires public download access or an authorized API key for this site. Check Admin. Upload a file you have permission to use instead. Never paste credentials."
 CIVI_LINK = "Paste a public Civitai model, version or download link without tokens or extra parameters."
@@ -2289,6 +2289,102 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
+    def studio_civitai(self, data):
+        """Use site-specific accounts without exposing their keys to clients."""
+        if data == {}:
+            return self.send({site: bool(civi_key(site)) for site in CIVI_SITES})
+        site = data.get("site")
+        if site not in CIVI_SITES or not civi_key(site):
+            raise ValueError("Configure the selected site's API key in LocalFace.")
+        number = public_id(data["id"])
+        if data.get("kind") == "image":
+            url = f"{site}/api/v1/images?imageId={number}&withMeta=true&browsingLevel=1"
+            with upstream(url, account=True) as response:
+                body = response.read(2_000_001)
+            if len(body) > 2_000_000:
+                raise ValueError("Civitai metadata exceeds the Studio limit.")
+            rows = json.loads(body).get("items", [])
+            return self.send(
+                {
+                    "items": [
+                        r
+                        for r in rows
+                        if isinstance(r, dict)
+                        and r.get("id") == number
+                        and not r.get("nsfw")
+                        and r.get("browsingLevel", 1) == 1
+                    ]
+                }
+            )
+        if data.get("kind") not in ("version", "file"):
+            raise ValueError("Choose image, version or file.")
+        version = civi_api("model-versions/" + str(number), site)
+        if version.get("id") != number:
+            raise ValueError("Version changed.")
+        if data["kind"] == "version":
+            # Studio constructs download requests by ID. Leave upstream URLs
+            # and unrelated creator/account fields out of the response.
+            keys = (
+                "id",
+                "name",
+                "type",
+                "sizeKB",
+                "hashes",
+                "metadata",
+                "virusScanResult",
+                "pickleScanResult",
+            )
+            model = version.get("model") or {}
+            return self.send(
+                dict(
+                    id=number,
+                    name=version.get("name"),
+                    modelId=version.get("modelId"),
+                    baseModel=version.get("baseModel"),
+                    model={k: model.get(k) for k in ("name", "type")},
+                    files=[
+                        {k: f[k] for k in keys if k in f}
+                        for f in version.get("files", [])
+                        if isinstance(f, dict)
+                    ],
+                )
+            )
+        file_id = public_id(data["fileId"])
+        file = next((f for f in version["files"] if f["id"] == file_id), None)
+        if not (
+            file
+            and file.get("type") == "Model"
+            and file["name"].lower().endswith(".safetensors")
+            and file.get("virusScanResult") == "Success"
+            and file.get("pickleScanResult") == "Success"
+            and re.fullmatch("[a-f0-9]{64}", data.get("sha", ""))
+            and file["hashes"]["SHA256"].lower() == data["sha"]
+        ):
+            raise ValueError("Review the selected SafeTensors file again.")
+        size = round(float(file["sizeKB"]) * 1024)
+        if not 0 < size <= 24 * 1024**3:
+            raise ValueError("Unsupported file size.")
+        with upstream(
+            f"{site}/api/download/models/{number}?fileId={file_id}", account=True
+        ) as response:
+            if int(response.getheader("Content-Length", str(size))) != size:
+                raise ValueError("File size changed.")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                while size:
+                    chunk = response.read(min(1024**2, size))
+                    if not chunk:
+                        self.close_connection = True
+                        break
+                    self.wfile.write(chunk)
+                    size -= len(chunk)
+            except (OSError, http.client.HTTPException):
+                self.close_connection = True
+
     def token(self):
         cookies = SimpleCookie()
         try:
@@ -2704,6 +2800,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(check_space(data["bytes"]))
                 except StorageError as e:
                     return self.send({"error": str(e)}, 507)
+            if self.path == "/api/studio-civitai":
+                if length > 4096 or not isinstance(data, dict):
+                    raise ValueError("Invalid Studio request.")
+                return self.studio_civitai(data)
             if self.path == "/api/civitai":
                 if data != {}:
                     raise ValueError("Configure Civitai access in the Unraid console.")

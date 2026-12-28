@@ -485,6 +485,119 @@ class Library(unittest.TestCase):
         self.assertEqual(meta["license"], "Custom Research License")
         self.assertEqual(meta["openness"], "unknown")
 
+    def test_studio_session_metadata(self):
+        from io import BytesIO
+
+        action = "studio-civitai"
+        self.assertEqual(self.browser(action, {})[0], 401)
+        _, header, _ = self.browser("login", {"key": server.KEY})
+        cookie = header.split(";")[0]
+        with (
+            patch.object(
+                server,
+                "civi_key",
+                side_effect=lambda site: (
+                    "fixture" if site == server.CIVI_SITES[1] else ""
+                ),
+            ),
+            patch.object(server, "upstream") as upstream,
+        ):
+            self.assertEqual(
+                json.loads(self.browser(action, {}, cookie)[2]),
+                dict(zip(server.CIVI_SITES, [False, True])),
+            )
+            req = dict(site=server.CIVI_SITES[0], kind="version", id=23)
+            self.assertEqual(self.browser(action, req, cookie)[0], 400)
+            upstream.assert_not_called()
+            req["site"] = server.CIVI_SITES[1]
+            upstream.return_value = BytesIO(
+                json.dumps(
+                    dict(
+                        id=23,
+                        name="v1",
+                        model=dict(type="LORA", name="Paint"),
+                        files=[dict(id=4, downloadUrl="unused")],
+                    )
+                ).encode()
+            )
+            code, _, body = self.browser(action, req, cookie)
+            self.assertEqual(code, 200)
+            self.assertEqual(json.loads(body)["name"], "v1")
+            self.assertEqual(json.loads(body)["files"], [{"id": 4}])
+            upstream.assert_called_with(
+                req["site"] + "/api/v1/model-versions/23", account=True
+            )
+            upstream.return_value = BytesIO(
+                b'{"items":[{"id":23,"type":"video","meta":{"steps":12}}]}'
+            )
+            code, _, body = self.browser(action, dict(req, kind="image"), cookie)
+            self.assertEqual(code, 200)
+            self.assertEqual(json.loads(body)["items"][0]["meta"]["steps"], 12)
+
+    def test_studio_civitai(self):
+        from io import BytesIO
+
+        route = "/api/studio-civitai"
+        admin = {"X-Admin-Key": server.KEY}
+        self.assertEqual(self.get(route, data={})[0], 403)
+        with (
+            patch.object(server, "civi_key", return_value="fixture"),
+            patch.object(server, "upstream") as upstream,
+        ):
+            self.assertEqual(
+                json.loads(self.get(route, admin, {})[1]),
+                {site: True for site in server.CIVI_SITES},
+            )
+            for site in server.CIVI_SITES:
+                req = dict(site=site, kind="image", id=7)
+                upstream.return_value = BytesIO(
+                    json.dumps(
+                        dict(
+                            items=[
+                                dict(id=7, meta=dict(prompt="lake")),
+                                dict(id=8),
+                                dict(id=7, nsfw=True),
+                            ]
+                        )
+                    ).encode()
+                )
+                result = json.loads(self.get(route, admin, req)[1])
+                self.assertEqual(len(result["items"]), 1)
+                url = site + "/api/v1/images?imageId=7&withMeta=true&browsingLevel=1"
+                self.assertTrue(server.CIVI_ROUTE.fullmatch(url))
+                upstream.assert_called_with(url, account=True)
+                payload = b"fixture"
+                sha = server.hashlib.sha256(payload).hexdigest()
+                model = dict(
+                    id=7,
+                    files=[
+                        dict(
+                            id=23,
+                            type="Model",
+                            name="a.safetensors",
+                            virusScanResult="Success",
+                            pickleScanResult="Success",
+                            hashes=dict(SHA256=sha),
+                            sizeKB=len(payload) / 1024,
+                        )
+                    ],
+                )
+                stream = BytesIO(payload)
+                stream.getheader = lambda name, default: default
+                upstream.side_effect = [BytesIO(json.dumps(model).encode()), stream]
+                self.assertEqual(
+                    self.get(route, admin, dict(req, kind="file", fileId=23, sha=sha)),
+                    (200, payload),
+                )
+                upstream.assert_called_with(
+                    site + "/api/download/models/7?fileId=23", account=True
+                )
+                upstream.side_effect = None
+            self.assertEqual(
+                self.get(route, admin, dict(req, site="https://invalid.example"))[0],
+                400,
+            )
+
     def test_civi_key_scope(self):
         resolve = server.socket.getaddrinfo
 
