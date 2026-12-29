@@ -886,16 +886,18 @@ def creator_notes(value):
     return " ".join(text.split())[:3000]
 
 
+GUIDE_MEDIA = re.compile(
+    r"https://(?:image|images|video|media|cdn)\.civitai\.(?:com|red)/[a-zA-Z0-9_.,=/%+-]{1,2048}"
+)
+
+
 def guide_fields(version, model):
     images = []
     for image in (version.get("images") or [])[:64]:
         if not isinstance(image, dict) or image.get("type") not in ("image", "video"):
             continue
         url = image.get("url")
-        if isinstance(url, str) and re.fullmatch(
-            r"https://(?:image|images|video|media|cdn)\.civitai\.(?:com|red)/[a-zA-Z0-9_.,=/%+-]{1,2048}",
-            url,
-        ):
+        if isinstance(url, str) and GUIDE_MEDIA.fullmatch(url):
             images.append(dict(type=image["type"], url=url))
             if len(images) == 16:
                 break
@@ -965,6 +967,82 @@ def studio_guide(site, number):
         except OSError:
             return dict(result, cacheError=True)
     return result
+
+
+def guide_media_type(body, kind):
+    if kind == "image":
+        if body.startswith(b"\xff\xd8\xff"):
+            return "image/jpeg"
+        if body.startswith(b"\x89PNG\r\n\x1a\n"):
+            return "image/png"
+        if body.startswith(b"RIFF") and body[8:12] == b"WEBP":
+            return "image/webp"
+    elif kind == "video":
+        if body[4:8] == b"ftyp":
+            return "video/mp4"
+        if body.startswith(b"\x1aE\xdf\xa3"):
+            return "video/webm"
+    raise ValueError("Unsupported example format.")
+
+
+def studio_guide_example(site, number, digest):
+    # The digest selects a public link in this exact saved version. It is
+    # never authorization by itself, even when another version cached the file.
+    if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+        raise ValueError("Choose an example from the saved guide.")
+    path = guide_path(site, number)
+    guide = saved_guide(path, number)
+    row = next(
+        (
+            x
+            for x in (guide or {}).get("images", [])
+            if hashlib.sha256(x["url"].encode()).hexdigest() == digest
+        ),
+        None,
+    )
+    if not row:
+        raise ValueError("Reopen the LoRA to refresh examples.")
+    kind = row["type"]
+    limit = (48 if kind == "video" else 16) * 1024**2
+    target = path.parent / (digest + ".media")
+    if target.is_symlink() or path.parent.is_symlink():
+        raise ValueError("Check the shared example cache.")
+    try:
+        with os.fdopen(
+            os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb"
+        ) as f:
+            st = os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > limit:
+                raise ValueError("Check the shared example cache.")
+            body = f.read(limit + 1)
+            if len(body) > limit:
+                raise ValueError("Example exceeds the preview limit.")
+            try:
+                return body, guide_media_type(body, kind)
+            except ValueError:
+                pass  # Replace a damaged cache entry only after a validated fetch.
+    except FileNotFoundError:
+        pass
+    with upstream(row["url"], guide_media=True) as response:
+        length = response.getheader("Content-Length")
+        if length is not None and not 0 < int(length) <= limit:
+            raise ValueError("Example exceeds the preview limit.")
+        body = response.read(limit + 1)
+        if len(body) > limit or (length is not None and len(body) != int(length)):
+            raise ValueError("Incomplete or oversized example.")
+    mime = guide_media_type(body, kind)
+    try:
+        check_space(len(body))
+        with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+            stage = Path(tmp) / "media"
+            with os.fdopen(
+                os.open(stage, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb"
+            ) as stream:
+                stream.write(body)
+            stage.replace(target)
+    except (OSError, StorageError):
+        pass  # A full or read-only share should not break a valid preview.
+    return body, mime
 
 
 def civi_meta(record):
@@ -1165,7 +1243,7 @@ def civi_selection(data, *, for_upload=False):
     return info, file, source
 
 
-def upstream(url, *, official=False, account=False):
+def upstream(url, *, official=False, account=False, guide_media=False):
     # Only constructed Civitai fetches opt in. Never infer authorization from a URL.
     key = ""
     if account:
@@ -1175,6 +1253,8 @@ def upstream(url, *, official=False, account=False):
     civitai = url.startswith(tuple(site + "/" for site in CIVI_SITES))
     # Connect to the checked public address, retaining TLS hostname verification.
     for hop in range(8):
+        if guide_media and (account or not GUIDE_MEDIA.fullmatch(url)):
+            raise ValueError("The example must use a public Civitai media link.")
         u = urlsplit(url)
         if (
             u.scheme != "https"
@@ -2539,6 +2619,9 @@ class Handler(BaseHTTPRequestHandler):
         number = public_id(data["id"])
         if data.get("kind") == "guide":
             return self.send(studio_guide(site, number))
+        if data.get("kind") == "guide-example":
+            body, mime = studio_guide_example(site, number, data.get("example"))
+            return self.send(body, kind=mime)
         if data.get("kind") == "generation":
             # Use only the requested site's key and a locally constructed ID query.
             encoded = quote(

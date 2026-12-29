@@ -715,6 +715,91 @@ class Library(unittest.TestCase):
                 fetch.side_effect = ValueError("offline")
                 self.assertTrue(server.studio_guide(site, 12)["offline"])
 
+    def test_guide_example_cache(self):
+        from io import BytesIO
+
+        site = "https://civitai.red"
+        url = "https://image.civitai.red/fixture/width=300/test.png"
+        video = "https://video.civitai.com/fixture/video.mp4"
+        guide = server.guide_path(site, 12)
+        guide.parent.mkdir()
+        guide.write_text(
+            json.dumps(
+                dict(
+                    id=12,
+                    modelId=14,
+                    model={},
+                    images=[
+                        dict(type="image", url=url),
+                        dict(type="video", url=video),
+                        dict(type="image", url=url + "?signed=secret"),
+                        dict(type="image", url="https://other.invalid/demo.png"),
+                    ],
+                )
+            )
+        )
+        route = "/api/studio-civitai"
+        key = {"X-Admin-Key": server.KEY}
+        digest = lambda value: server.hashlib.sha256(value.encode()).hexdigest()
+        req = dict(kind="guide-example", site=site, id=12, example=digest(url))
+        self.assertEqual(self.get(route, data=req)[0], 403)
+        with patch.object(server, "civi_key", return_value=""):
+            self.assertEqual(self.get(route, key, req)[0], 400)
+        with (
+            patch.object(server, "civi_key", return_value="fixture"),
+            patch.object(server, "upstream") as fetch,
+        ):
+            for bad in [
+                None,
+                "../foo",
+                url,
+                digest(url + "?signed=secret"),
+                digest("https://other.invalid/demo.png"),
+                digest(url).upper(),
+            ]:
+                self.assertEqual(self.get(route, key, dict(req, example=bad))[0], 400)
+            fetch.assert_not_called()
+            for source, body, mime in [
+                (url, b"\x89PNG\r\n\x1a\nexample", "image/png"),
+                (video, b"\0\0\0\x18ftypisom", "video/mp4"),
+            ]:
+                data = dict(req, example=digest(source))
+                cache = guide.parent / (data["example"] + ".media")
+                stream = BytesIO(body)
+                stream.getheader = lambda header: str(len(body))
+                fetch.return_value = stream
+                self.assertEqual(self.get(route, key, data), (200, body))
+                fetch.assert_called_once_with(source, guide_media=True)
+                self.assertEqual(cache.read_bytes(), body)
+                self.assertEqual(cache.stat().st_mode & 0o077, 0)
+                fetch.reset_mock()
+                self.assertEqual(
+                    server.studio_guide_example(site, 12, digest(source)), (body, mime)
+                )
+                self.assertEqual(self.get(route, key, dict(data, id=11))[0], 400)
+                self.assertEqual(
+                    self.get(route, key, dict(data, site=server.CIVI))[0], 400
+                )
+                fetch.assert_not_called()
+                cache.unlink()
+                cache.symlink_to(guide)
+                self.assertEqual(self.get(route, key, data)[0], 400)
+                fetch.assert_not_called()
+                cache.unlink()
+                for bad, length in [
+                    (b"<html>", 6),
+                    (body, len(body) + 1),
+                    (body, (48 if source == video else 16) * 1024**2 + 1),
+                ]:
+                    stream = BytesIO(bad)
+                    stream.getheader = lambda header: str(length)
+                    fetch.return_value = stream
+                    self.assertEqual(self.get(route, key, data)[0], 400)
+                    self.assertFalse(cache.exists())
+                fetch.reset_mock()
+        with self.assertRaises(ValueError):
+            server.upstream(url + "?signed=secret", guide_media=True)
+
     def test_studio_civitai(self):
         from io import BytesIO
 
