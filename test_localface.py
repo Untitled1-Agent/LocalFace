@@ -664,6 +664,57 @@ class Library(unittest.TestCase):
                     {"status": "unavailable"},
                 )
 
+    def test_shared_lora_guides(self):
+        site = "https://civitai.red"
+        route = "/api/studio-civitai"
+        req = dict(site=site, id=12, kind="guide")
+        admin = {"X-Admin-Key": server.KEY}
+        self.assertEqual(self.get(route, data=req)[0], 403)
+        with (
+            patch.object(server, "civi_key", return_value="fixture"),
+            patch.object(
+                server,
+                "civi_api",
+                side_effect=[
+                    dict(
+                        id=12,
+                        modelId=14,
+                        description="<p>Strength .6</p>",
+                        trainedWords=["ink"],
+                        images=[
+                            dict(
+                                type="image",
+                                url="https://image.civitai.red/a?token=private",
+                            )
+                        ],
+                        files=[dict(downloadUrl="private")],
+                    ),
+                    dict(id=14, name="Ink", type="LORA", description="Creator notes"),
+                ],
+            ) as fetch,
+        ):
+            first = json.loads(self.get(route, admin, req)[1])
+            self.assertEqual(first["model"]["description"], "Creator notes")
+            self.assertEqual(first["description"], "Strength .6")
+            self.assertEqual(first["trainedWords"], ["ink"])
+            server.save_meta(
+                self.model,
+                dict(civitai=dict(site=site, modelId=14, versionId=12, type="LORA")),
+            )
+            source = server.catalog("Creator notes")[0]["civitai"]
+            self.assertEqual(source["versionNotes"], "Strength .6")
+            self.assertEqual(source["trainedWords"], ["ink"])
+            path = server.guide_path(site, 12)
+            self.assertNotIn("private", path.read_text())
+            self.assertEqual(json.loads(self.get(route, admin, req)[1]), first)
+            self.assertEqual(fetch.call_count, 2)
+            self.assertFalse(server.guide_path(server.CIVI, 12).exists())
+            with patch.object(
+                server.time, "time", return_value=path.stat().st_mtime + 90000
+            ):
+                fetch.side_effect = ValueError("offline")
+                self.assertTrue(server.studio_guide(site, 12)["offline"])
+
     def test_studio_civitai(self):
         from io import BytesIO
 
@@ -1100,6 +1151,7 @@ class Library(unittest.TestCase):
             page += "&fileId=21"
             info = server.civi_lookup(page)
             self.assertEqual(info["kind"], "adapter")
+            self.assertEqual(info["civitai"]["description"],"untrusted")
             data = dict(id="New", civitai=page, revision=info["revision"], fileId=21)
             with patch.dict(version, trainedWords=["new"]):
                 self.assertTrue(server.LOCK.acquire(False))

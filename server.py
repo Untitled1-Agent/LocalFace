@@ -4,6 +4,8 @@ import releases
 import errno
 import functools
 import hashlib
+import html
+import tempfile
 import hmac
 import http.client
 import ipaddress
@@ -679,7 +681,20 @@ def catalog(query, filters=None):
         )
         if isinstance(meta.get("civitai"), dict):
             try:
-                item["civitai"] = civi_meta(meta["civitai"])
+                item["civitai"] = source = civi_meta(meta["civitai"])
+                if source["type"].lower() in ADAPTER_TAGS:
+                    version = source["versionId"]
+                    guide = saved_guide(guide_path(source["site"], version), version)
+                    if guide and guide["modelId"] == source["modelId"]:
+                        source["description"] = (
+                            guide["model"]["description"] or source["description"]
+                        )
+                        source["versionNotes"] = (
+                            guide["description"] or source["versionNotes"]
+                        )
+                        source["trainedWords"] = (
+                            guide["trainedWords"] or source["trainedWords"]
+                        )
             except (TypeError, KeyError, ValueError):
                 pass
         elif "civiSource" in meta:
@@ -863,6 +878,95 @@ def civi_list(values):
     return [word for item in values[:64] if (word := civi_text(item, 160))]
 
 
+def creator_notes(value):
+    if not isinstance(value, str):
+        return ""
+    text = re.sub(r"<[^>]*>", " ", html.unescape(value[:32000]))
+    text = re.sub(r"https?://\S+", " ", text, flags=re.I)
+    return " ".join(text.split())[:3000]
+
+
+def guide_fields(version, model):
+    images = []
+    for image in (version.get("images") or [])[:64]:
+        if not isinstance(image, dict) or image.get("type") not in ("image", "video"):
+            continue
+        url = image.get("url")
+        if isinstance(url, str) and re.fullmatch(
+            r"https://(?:image|images|video|media|cdn)\.civitai\.(?:com|red)/[a-zA-Z0-9_.,=/%+-]{1,2048}",
+            url,
+        ):
+            images.append(dict(type=image["type"], url=url))
+            if len(images) == 16:
+                break
+    return dict(
+        id=public_id(version["id"]),
+        modelId=public_id(version["modelId"]),
+        model=dict(
+            name=civi_text(model.get("name")),
+            type=civi_text(model.get("type")),
+            description=creator_notes(model.get("description")),
+        ),
+        description=creator_notes(version.get("description")),
+        trainedWords=civi_list(version.get("trainedWords")),
+        baseModel=civi_text(version.get("baseModel")),
+        images=images,
+    )
+
+
+def guide_path(site, number):
+    if site not in CIVI_SITES:
+        raise ValueError(CIVI_LINK)
+    return ROOT / ".localface-guides" / f"{site[8:]}-{public_id(number)}.json"
+
+
+def saved_guide(path, number):
+    try:
+        if (
+            path.parent.is_symlink()
+            or path.is_symlink()
+            or not path.is_file()
+            or path.stat().st_size > 256000
+        ):
+            return None
+        raw = json.loads(path.read_text())
+        if raw["id"] == number:
+            return guide_fields(raw, raw["model"])
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        pass
+    return None
+
+
+def studio_guide(site, number):
+    path = guide_path(site, number)
+    saved = saved_guide(path, number)
+    try:
+        if saved and 0 <= time.time() - path.stat().st_mtime < 86400:
+            return saved
+        version = civi_api(f"model-versions/{number}", site)
+        if version.get("id") != number:
+            raise ValueError("Version changed.")
+        mid = public_id(version["modelId"])
+        model = civi_api(f"models/{mid}", site)
+        if model.get("id") != mid:
+            raise ValueError("Model changed.")
+        result = guide_fields(version, model)
+    except (OSError, ValueError):
+        if saved:
+            return dict(saved, offline=True)
+        raise
+    if not path.parent.is_symlink():
+        try:
+            path.parent.mkdir(exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+                stage = Path(tmp) / "guide"
+                stage.write_text(json.dumps(result))
+                stage.replace(path)
+        except OSError:
+            return dict(result, cacheError=True)
+    return result
+
+
 def civi_meta(record):
     # Rebuild an allowlisted record when reading untrusted SMB sidecars too.
     model = public_id(record["modelId"])
@@ -879,6 +983,9 @@ def civi_meta(record):
     )
     for key in ("name", "creator", "version", "baseModel", "type", "license"):
         result[key] = civi_text(record.get(key))
+    if result["type"].lower() in ADAPTER_TAGS:
+        result["description"] = creator_notes(record.get("description"))
+        result["versionNotes"] = creator_notes(record.get("versionNotes"))
     for key in ("allowNoCredit", "allowDerivatives", "allowDifferentLicense"):
         if isinstance(record.get(key), bool):
             result[key] = record[key]
@@ -995,6 +1102,7 @@ def civi_lookup(raw, *, for_upload=False):
             "creator": (model.get("creator") or {}).get("username"),
             "baseModel": version.get("baseModel"),
             "trainedWords": version.get("trainedWords"),
+            "versionNotes": version.get("description"),
             "license": version.get("license") or model.get("license"),
         }
     )
@@ -2429,6 +2537,8 @@ class Handler(BaseHTTPRequestHandler):
         if site not in CIVI_SITES or not civi_key(site):
             raise ValueError("Configure the selected site's API key in LocalFace.")
         number = public_id(data["id"])
+        if data.get("kind") == "guide":
+            return self.send(studio_guide(site, number))
         if data.get("kind") == "generation":
             # Use only the requested site's key and a locally constructed ID query.
             encoded = quote(

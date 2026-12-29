@@ -3033,6 +3033,13 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
             .join(" · "),
         ),
       );
+      if (meta.versionNotes || meta.description) {
+        const notes = el("details");
+        notes.append(el("summary", "Creator notes"));
+        for (const text of new Set([meta.versionNotes, meta.description]))
+          if (text) notes.append(el("p", text));
+        container.append(notes);
+      }
       if (meta.trainedWords.length)
         container.append(
           el("small", "Trigger words · " + meta.trainedWords.join(", ")),
