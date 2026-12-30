@@ -449,16 +449,16 @@ class Library(unittest.TestCase):
         )
 
     def test_checksum_progress_tied_to_current_file(self):
-        path=self.model/"weights.gguf"
-        oid=server.blob_id("Sample/weights.gguf",path.stat())
-        with patch.dict(server.HASH_PROGRESS,{oid:6}):
-            endpoint="/hash-progress/Sample/weights.gguf"
-            code,body=self.get(endpoint)
-            self.assertEqual(code,200)
-            self.assertEqual(json.loads(body),{"done":6,"total":10})
+        path = self.model / "weights.gguf"
+        oid = server.blob_id("Sample/weights.gguf", path.stat())
+        with patch.dict(server.HASH_PROGRESS, {oid: 6}):
+            endpoint = "/hash-progress/Sample/weights.gguf"
+            code, body = self.get(endpoint)
+            self.assertEqual(code, 200)
+            self.assertEqual(json.loads(body), {"done": 6, "total": 10})
             path.write_bytes(b"changed")
-            self.assertEqual(json.loads(self.get(endpoint)[1]),{"done":0,"total":7})
-            self.assertEqual(self.get("/hash-progress/../secret")[0],404)
+            self.assertEqual(json.loads(self.get(endpoint)[1]), {"done": 0, "total": 7})
+            self.assertEqual(self.get("/hash-progress/../secret")[0], 404)
 
     def test_hash_index_survives_restart_and_rejects_replaced_files(self):
         path = self.model / "weights.gguf"
@@ -697,13 +697,21 @@ class Library(unittest.TestCase):
             ),
             patch.object(server, "upstream") as upstream,
         ):
-            with patch.object(server.shutil, "disk_usage", return_value=SimpleNamespace(free=123456)):
+            with patch.object(
+                server.shutil, "disk_usage", return_value=SimpleNamespace(free=123456)
+            ):
                 caps = json.loads(self.browser(action, {}, cookie)[2])
             self.assertEqual(
                 caps,
                 dict(zip(server.CIVI_SITES, [False, True]))
-                | dict(workflowFiles=True, generationData=True, uploadHashes=True, originLinks=True,
-                       freeBytes=123456, reserveBytes=server.RESERVE),
+                | dict(
+                    workflowFiles=True,
+                    generationData=True,
+                    uploadHashes=True,
+                    originLinks=True,
+                    freeBytes=123456,
+                    reserveBytes=server.RESERVE,
+                ),
             )
             req = dict(site=server.CIVI_SITES[0], kind="version", id=23)
             self.assertEqual(self.browser(action, req, cookie)[0], 400)
@@ -840,7 +848,49 @@ class Library(unittest.TestCase):
                 server.time, "time", return_value=path.stat().st_mtime + 90000
             ):
                 fetch.side_effect = ValueError("offline")
-                self.assertTrue(server.studio_guide(site, 12)["offline"])
+                self.assertEqual(server.studio_guide(site, 12), first)
+                self.assertEqual(fetch.call_count, 2)
+                self.assertTrue(server.studio_guide(site, 12, refresh=True)["offline"])
+
+    def test_guide_layout_and_private_gallery(self):
+        site = server.CIVI
+        request = dict(site=site, kind="gallery", id=19)
+        headers = {"X-Admin-Key": server.KEY}
+        url = "https://image.civitai.com/fixture.png"
+        version = dict(
+            id=19,
+            modelId=4,
+            name="v3",
+            description="<p>Use <strong>ink</strong></p>",
+            images=[dict(type="image", url=url)],
+        )
+        model = dict(
+            id=4,
+            creator=dict(username="Pat"),
+            description='<h2>Notes</h2><ul><li onclick="bad()">One</li></ul><script>hidden</script><img src="bad">',
+        )
+        with (
+            patch.object(server, "civi_key", return_value="fixture"),
+            patch.object(server, "civi_api", side_effect=[version, model]) as fetch,
+        ):
+            code, body = self.get("/api/studio-civitai", headers, request)
+            self.assertEqual(code, 200)
+            result = json.loads(body)
+            self.assertEqual(result["modelText"], "<h2>Notes</h2><ul><li>One</li></ul>")
+            self.assertEqual(result["versionText"], version["description"])
+            self.assertEqual(result["creator"], "Pat")
+            self.assertNotIn(url, body.decode())
+            self.assertEqual(
+                result["images"][0]["token"],
+                __import__("hashlib").sha256(url.encode()).hexdigest(),
+            )
+            self.assertEqual(self.get("/api/studio-civitai", data=request)[0], 403)
+            with patch.object(server, "civi_key", return_value=""):
+                self.assertEqual(
+                    json.loads(self.get("/api/studio-civitai", headers, request)[1]),
+                    result,
+                )
+            self.assertEqual(fetch.call_count, 2)
 
     def test_guide_example_cache(self):
         from io import BytesIO
@@ -942,8 +992,14 @@ class Library(unittest.TestCase):
             self.assertEqual(
                 caps,
                 {site: True for site in server.CIVI_SITES}
-                | dict(workflowFiles=True, generationData=True, uploadHashes=True, originLinks=True,
-                       freeBytes=None, reserveBytes=server.RESERVE),
+                | dict(
+                    workflowFiles=True,
+                    generationData=True,
+                    uploadHashes=True,
+                    originLinks=True,
+                    freeBytes=None,
+                    reserveBytes=server.RESERVE,
+                ),
             )
             for site in server.CIVI_SITES:
                 req = dict(site=site, kind="image", id=7)
@@ -1013,25 +1069,43 @@ class Library(unittest.TestCase):
         ):
             for site in server.CIVI_SITES:
                 req = dict(site=site, kind="file", id=7, fileId=23, sha=sha)
-                file = dict(id=23, type="Diffusion Model", hashes=dict(SHA256=sha),
-                            sizeKB=len(payload)/1024, virusScanResult="Success",
-                            pickleScanResult="Success")
+                file = dict(
+                    id=23,
+                    type="Diffusion Model",
+                    hashes=dict(SHA256=sha),
+                    sizeKB=len(payload) / 1024,
+                    virusScanResult="Success",
+                    pickleScanResult="Success",
+                )
+
                 def metadata(**changes):
-                    return BytesIO(json.dumps(dict(id=7, files=[dict(file, **changes)])).encode())
+                    return BytesIO(
+                        json.dumps(dict(id=7, files=[dict(file, **changes)])).encode()
+                    )
 
                 for ext in ("GGUF", "sft", "ckpt", "pt", "pth", "bin"):
                     stream = BytesIO(payload)
                     stream.getheader = lambda name, default: default
-                    upstream.side_effect = [metadata(name="video."+ext), stream]
+                    upstream.side_effect = [metadata(name="video." + ext), stream]
                     self.assertEqual(self.get(route, admin, req), (200, payload))
-                    upstream.assert_called_with(site + "/api/download/models/7?fileId=23", account=True)
+                    upstream.assert_called_with(
+                        site + "/api/download/models/7?fileId=23", account=True
+                    )
                 file["name"] = "video.gguf"
-                for change in (dict(name="file.exe"), dict(virusScanResult="Pending"),
-                               dict(pickleScanResult="Danger"), dict(hashes={}), dict(id=22)):
+                for change in (
+                    dict(name="file.exe"),
+                    dict(virusScanResult="Pending"),
+                    dict(pickleScanResult="Danger"),
+                    dict(hashes={}),
+                    dict(id=22),
+                ):
                     upstream.side_effect = [metadata(**change)]
                     self.assertEqual(self.get(route, admin, req)[0], 400)
                 for code in (403, 429):
-                    upstream.side_effect = [metadata(), server.CivitaiHTTPError(code, "Denied")]
+                    upstream.side_effect = [
+                        metadata(),
+                        server.CivitaiHTTPError(code, "Denied"),
+                    ]
                     status, body = self.get(route, admin, req)
                     self.assertEqual(status, 502)
                     self.assertEqual(json.loads(body)["upstreamStatus"], code)
@@ -1363,7 +1437,7 @@ class Library(unittest.TestCase):
             page += "&fileId=21"
             info = server.civi_lookup(page)
             self.assertEqual(info["kind"], "adapter")
-            self.assertEqual(info["civitai"]["description"],"untrusted")
+            self.assertEqual(info["civitai"]["description"], "untrusted")
             data = dict(id="New", civitai=page, revision=info["revision"], fileId=21)
             with patch.dict(version, trainedWords=["new"]):
                 self.assertTrue(server.LOCK.acquire(False))

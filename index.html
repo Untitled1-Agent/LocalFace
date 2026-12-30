@@ -1477,6 +1477,235 @@
         padding-inline: 14px;
       }
     }
+    #loraDetails {
+      width: min(1060px, 96vw);
+      max-width: 96vw;
+      max-height: 92dvh;
+      padding: 0;
+      border: 0;
+      border-radius: 20px;
+      overflow: auto;
+      overscroll-behavior: contain;
+      background: white;
+      color: #193d32;
+    }
+    #loraDetails > form {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      z-index: 3;
+      background: white;
+      gap: 14px;
+      padding: 18px 24px;
+      margin: 0;
+      border-bottom: 1px solid #dfe9e4;
+    }
+    #loraDetails h2 {
+      margin: 0;
+      font-size: clamp(18px, 2.4vw, 25px);
+      overflow-wrap: anywhere;
+      line-height: 1.24;
+    }
+    #loraContent {
+      padding: 18px 24px 24px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 20px;
+      overflow-wrap: anywhere;
+    }
+    #loraContent h3 {
+      margin: 0;
+      font-size: 17px;
+      letter-spacing: -0.3px;
+    }
+    #loraContent small {
+      font-size: 13px;
+      color: #516c62;
+      line-height: 1.5;
+      margin: 0;
+    }
+    .loByline,
+    .loNav,
+    .loFoot {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 14px;
+    }
+    .loByline span:first-child {
+      padding: 4px 10px;
+      border-radius: 7px;
+      background: #dff4e9;
+      color: #125b44;
+      font-weight: 700;
+    }
+    .loByline a,
+    .loFoot button,
+    .loNav small {
+      margin-left: auto;
+    }
+    .loByline a {
+      color: #106249;
+      font-weight: 600;
+    }
+    .loMain {
+      display: grid;
+      grid-template-columns: minmax(0, 2fr) minmax(250px, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+    .loNav {
+      min-height: 36px;
+      margin-bottom: 10px;
+    }
+    #loraContent .loNav button {
+      padding: 0 12px;
+      font-size: 22px;
+      min-height: 34px;
+    }
+    .loGrid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .loFrame {
+      display: grid;
+      place-items: center;
+      min-height: 195px;
+      border-radius: 14px;
+      overflow: hidden;
+      background: #e9efec;
+      text-align: center;
+    }
+    .loFrame:only-child {
+      grid-column: 1/-1;
+    }
+    #loraContent .loFrame button {
+      display: block;
+      width: 100%;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      cursor: zoom-in;
+      background: none;
+    }
+    .loFrame img,
+    .loFrame video {
+      display: block;
+      width: 100%;
+      object-fit: contain;
+      max-height: min(480px, 54vh);
+    }
+    .loFacts {
+      background: #f1f6f3;
+      padding: 18px 20px;
+      border-radius: 16px;
+      display: grid;
+      gap: 12px;
+    }
+    .loFact,
+    .loWords {
+      border-top: 1px solid #d9e5df;
+      padding-top: 10px;
+      line-height: 1.45;
+      font-size: 14px;
+    }
+    .loFact small,
+    .loWords small {
+      display: block;
+      margin-bottom: 4px !important;
+    }
+    #loraContent .loWords button {
+      max-width: 100%;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      margin: 2px 4px 2px 0;
+      padding: 4px 9px;
+      min-height: 30px;
+      font-size: 13px;
+      color: #116048;
+      background: white;
+      border: 1px solid #c8dfd3;
+      border-radius: 8px;
+    }
+    .loNotes {
+      max-width: 82ch;
+      line-height: 1.65;
+      font-size: 15px;
+      color: #28463b;
+    }
+    .loCopy {
+      margin: 10px 0 20px;
+      white-space: pre-line;
+    }
+    #loraContent .loCopy :is(p, ol, ul, blockquote, pre, div) {
+      margin: 0 0 0.8em;
+    }
+    #loraContent .loCopy :is(h1, h2, h3, h4, h5, h6) {
+      font-size: 1.04em;
+      margin: 1em 0 0.45em;
+    }
+    .loCopy blockquote {
+      border-left: 3px solid #8abea6;
+      padding-left: 14px;
+    }
+    .loCopy pre {
+      white-space: pre-wrap;
+      background: #f1f6f3;
+      padding: 12px;
+    }
+    .loFoot {
+      border-top: 1px solid #dfe9e4;
+      padding-top: 14px;
+    }
+    dialog.loZoom {
+      padding: 0;
+      border: none;
+      background: transparent;
+      max-width: 96vw;
+      max-height: 96vh;
+      cursor: zoom-out;
+    }
+    .loZoom::backdrop,
+    #loraDetails::backdrop {
+      background: #0b211cb8;
+    }
+    .loZoom img {
+      display: block;
+      max-height: 93vh;
+      max-width: 94vw;
+      object-fit: contain;
+    }
+    .loZoom button {
+      position: absolute;
+      right: 12px;
+      top: 12px;
+    }
+    @media (max-width: 760px) {
+      .loMain {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 14px;
+      }
+      #loraContent,
+      #loraDetails > form {
+        padding: 14px;
+      }
+      .loByline a {
+        margin-left: 0;
+      }
+      .loFrame {
+        min-height: 135px;
+      }
+      .loFacts {
+        padding: 14px;
+      }
+      .loNav {
+        gap: 6px;
+      }
+    }
   </style>
   <header>
     <nav>
@@ -1669,6 +1898,13 @@
       ><a href="/api/models">View JSON</a>
     </footer>
   </main>
+  <dialog id="loraDetails" aria-labelledby="loraTitle">
+    <form method="dialog">
+      <h2 id="loraTitle">LoRA details</h2>
+      <button aria-label="Close LoRA details">✕</button>
+    </form>
+    <div id="loraContent"></div>
+  </dialog>
   <dialog id="connectHub" aria-labelledby="hubTitle">
     <div class="row">
       <h2 class="grow" id="hubTitle">Connect to the Hub</h2>
@@ -3028,6 +3264,329 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
       $("facets").hidden = !$("facets").hidden;
       $("filters").setAttribute("aria-expanded", !$("facets").hidden);
     };
+    // Creator markup is data. Only construct known formatting nodes, never attributes.
+    function creatorBody(markup, fallback) {
+      const box = el("div", "", "loCopy"),
+        stack = [box];
+      if (!markup || typeof markup !== "string") {
+        box.textContent = fallback || "";
+        return box;
+      }
+      for (const token of markup.split(
+        /(<\/?(?:p|br|h[1-6]|strong|b|i|em|ul|ol|li|code|pre|blockquote|hr|s|u|div)>)/g,
+      )) {
+        if (!token) continue;
+        const match =
+          /^<(\/?)(p|br|h[1-6]|strong|b|i|em|ul|ol|li|code|pre|blockquote|hr|s|u|div)>$/.exec(
+            token,
+          );
+        if (!match) {
+          stack
+            .at(-1)
+            .append(
+              document.createTextNode(
+                token
+                  .replace(/&lt;/g, "<")
+                  .replace(/&gt;/g, ">")
+                  .replace(/&amp;/g, "&"),
+              ),
+            );
+          continue;
+        }
+        const tag = match[2];
+        if (match[1]) {
+          if (stack.length > 1) stack.pop();
+          continue;
+        }
+        const node = el(tag, "");
+        stack.at(-1).append(node);
+        if (!["br", "hr"].includes(tag) && stack.length < 32) stack.push(node);
+      }
+      return box;
+    }
+
+    let closeGallery = () => {};
+    function loraPage(dialog, title, content, data, fetchMedia, refresh) {
+      closeGallery();
+      title.textContent = data.name || "LoRA";
+      const meta = el("div", "", "loByline"),
+        main = el("div", "", "loMain"),
+        gallery = el("section", "", "loGallery"),
+        facts = el("aside", "", "loFacts"),
+        notes = el("div", "", "loNotes"),
+        footer = el("footer", "", "loFoot");
+      meta.append(
+        el("span", "LoRA"),
+        el("strong", data.version || "Version " + (data.versionId || "details")),
+      );
+      if (data.creator) meta.append(el("span", "by " + data.creator));
+      if (data.url?.startsWith("https://")) {
+        const a = el("a", "View source ↗");
+        a.href = data.url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        meta.append(a);
+      }
+      facts.append(el("h3", "Details"));
+      function fact(name, value) {
+        if (!value) return;
+        const row = el("div", "", "loFact");
+        row.append(el("small", name), el("strong", value));
+        facts.append(row);
+      }
+      fact("Base model", data.base);
+      fact("Recommended strength", data.range);
+      fact("Compatibility", data.fit);
+      if (data.words?.length) {
+        const triggers = el("div", "", "loWords");
+        triggers.append(el("small", "Trigger words"));
+        for (const word of new Set(data.words)) {
+          const chip = el("button", word);
+          chip.type = "button";
+          chip.title = "Copy trigger word";
+          chip.onclick = async () => {
+            try {
+              await navigator.clipboard.writeText(word);
+              chip.textContent = "Copied";
+              setTimeout(() => (chip.textContent = word), 1200);
+            } catch {
+              const range = document.createRange();
+              range.selectNodeContents(chip);
+              window.getSelection().removeAllRanges();
+              window.getSelection().addRange(range);
+            }
+          };
+          triggers.append(chip);
+        }
+        facts.append(triggers);
+      }
+      fact("File", data.file);
+      fact("License", data.license);
+      main.append(gallery, facts);
+      for (const [heading, rich, plain] of [
+        ["About this LoRA", data.modelText, data.description],
+        ["Version notes", data.versionText, data.versionNotes],
+      ]) {
+        const body = creatorBody(rich, plain);
+        if (
+          !body.textContent.trim() ||
+          Array.from(notes.querySelectorAll(".loCopy")).some(
+            (x) => x.textContent.trim() === body.textContent.trim(),
+          )
+        )
+          continue;
+        notes.append(el("h3", heading), body);
+      }
+      if (!notes.children.length)
+        notes.append(el("small", "No description saved for this version."));
+      const status = el("small", data.status || "");
+      status.setAttribute("role", "status");
+      footer.append(status);
+      if (refresh) {
+        const b = el("button", "Refresh from Civitai");
+        b.type = "button";
+        b.onclick = refresh;
+        footer.append(b);
+      }
+      content.replaceChildren(meta, main, notes, footer);
+      const examples = data.examples || [];
+      let page = 0,
+        controller,
+        zoom;
+      const urls = [];
+      function cancel() {
+        zoom?.close();
+        controller?.abort();
+        gallery.querySelectorAll("video").forEach((v) => v.pause());
+        urls.splice(0).forEach((url) => URL.revokeObjectURL(url));
+      }
+      closeGallery = () => {
+        cancel();
+        gallery.replaceChildren();
+      };
+      function render() {
+        cancel();
+        controller = new AbortController();
+        const signal = controller.signal;
+        if (!examples.length) {
+          main.classList.add("loEmpty");
+          gallery.textContent = data.loading
+            ? "Loading examples…"
+            : "No examples available for this version.";
+          return;
+        }
+        const grid = el("div", "", "loGrid"),
+          nav = el("div", "", "loNav");
+        nav.append(
+          el("h3", "Examples"),
+          el(
+            "small",
+            page +
+              1 +
+              (page + 1 < examples.length
+                ? "–" + Math.min(page + 2, examples.length)
+                : "") +
+              " of " +
+              examples.length,
+          ),
+        );
+        for (const dir of [-1, 1]) {
+          if (examples.length < 3) break;
+          const button = el("button", dir < 0 ? "‹" : "›");
+          button.type = "button";
+          button.setAttribute(
+            "aria-label",
+            dir < 0 ? "Previous examples" : "Next examples",
+          );
+          button.disabled = dir < 0 ? !page : page + 2 >= examples.length;
+          button.onclick = () => {
+            page += 2 * dir;
+            render();
+          };
+          nav.append(button);
+        }
+        gallery.replaceChildren(nav, grid);
+        examples.slice(page, page + 2).forEach(async (row, i) => {
+          const frame = el("div", "Loading…", "loFrame"),
+            video = row.type === "video",
+            label = (video ? "Video" : "Image") + " example " + (page + i + 1);
+          grid.append(frame);
+          try {
+            const blob = await fetchMedia(row, signal);
+            if (signal.aborted) return;
+            const url = URL.createObjectURL(blob);
+            urls.push(url);
+            const media = el(video ? "video" : "img", "");
+            media.setAttribute("aria-label", label);
+            media.src = url;
+            if (video) {
+              media.muted = true;
+              media.controls = true;
+              media.preload = "metadata";
+              media.playsInline = true;
+              frame.replaceChildren(media);
+            } else {
+              media.alt = label;
+              const open = el("button", "");
+              open.type = "button";
+              open.setAttribute("aria-label", "Enlarge " + label);
+              open.append(media);
+              open.onclick = () => {
+                zoom = el("dialog", "", "loZoom");
+                const photo = media.cloneNode(),
+                  close = el("button", "Close");
+                close.type = "button";
+                zoom.setAttribute("aria-label", label);
+                zoom.append(photo, close);
+                document.body.append(zoom);
+                zoom.onclick = () => zoom.close();
+                zoom.onclose = (e) => e.target.remove();
+                zoom.showModal();
+              };
+              frame.replaceChildren(open);
+            }
+            media.onerror = () => (frame.textContent = "Preview unavailable.");
+          } catch {
+            if (!signal.aborted) frame.textContent = "Preview unavailable.";
+          }
+        });
+      }
+      render();
+      if (!dialog.open) dialog.showModal();
+    }
+    let loraRequest = 0;
+    $("loraDetails").addEventListener("close", () => {
+      loraRequest++;
+      closeGallery();
+    });
+    $("loraDetails").onclick = (e) => {
+      if (e.target !== $("loraDetails")) return;
+      const r = e.target.getBoundingClientRect();
+      if (
+        e.clientX < r.left ||
+        e.clientX > r.right ||
+        e.clientY < r.top ||
+        e.clientY > r.bottom
+      )
+        e.target.close();
+    };
+    async function openLoRA(meta, refresh = false) {
+      if (!signed)
+        return manage(
+          () => openLoRA(meta, refresh),
+          "Sign in to see saved examples and creator notes.",
+        );
+      const dialog = $("loraDetails"),
+        seq = ++loraRequest,
+        req = { site: meta.site, id: meta.versionId };
+      function display(info = {}, status = "", loading = false) {
+        loraPage(
+          dialog,
+          $("loraTitle"),
+          $("loraContent"),
+          {
+            name: info.model?.name || meta.name,
+            creator: info.creator || meta.creator,
+            version: info.version || meta.version,
+            versionId: meta.versionId,
+            url: meta.url,
+            base: info.baseModel || meta.baseModel,
+            file: meta.filename,
+            license: meta.license,
+            words: info.trainedWords?.length
+              ? info.trainedWords
+              : meta.trainedWords,
+            examples: info.images,
+            modelText: info.modelText,
+            versionText: info.versionText,
+            description: info.model?.description || meta.description,
+            versionNotes: info.description || meta.versionNotes,
+            status,
+            loading,
+          },
+          async (row, signal) => {
+            const res = await fetch(browser + "studio-civitai", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "X-LocalFace": "1" },
+              body: JSON.stringify({
+                ...req,
+                kind: "guide-example",
+                example: row.token,
+              }),
+              signal,
+            });
+            if (!res.ok) throw Error();
+            return res.blob();
+          },
+          loading ? null : () => openLoRA(meta, true),
+        );
+      }
+      display({}, "Opening creator details…", true);
+      dialog.scrollTop = 0;
+      try {
+        const info = await api("studio-civitai", {
+          ...req,
+          kind: "gallery",
+          refresh,
+        });
+        if (info.modelId !== meta.modelId)
+          throw Error("Model and version do not match.");
+        if (seq === loraRequest && dialog.open)
+          display(
+            info,
+            info.cacheError
+              ? "NAS could not save these details."
+              : info.offline
+                ? "Showing saved details. Refresh unavailable."
+                : "Details saved on NAS" + (info.images?.length && info.savedExamples != null
+                  ? " · " + info.savedExamples + " of " + info.images.length + " examples saved"
+                  : ""),
+          );
+      } catch (e) {
+        if (seq === loraRequest && dialog.open) display({}, e.message);
+      }
+    }
+
     function provenance(container, meta) {
       const link = el("a", meta.name || "Civitai model");
       link.href = meta.url;
@@ -3895,6 +4454,14 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
             const connect = el("button", "Connect app");
             connect.onclick = () => hubConnect(m);
             info.append(connect);
+          }
+          if (m.civitai && (m.kind === "adapter" || /lora|lycoris|locon/i.test(m.civitai.type))) {
+            const examples = el("button", "Examples & details", "primary");
+            examples.onclick = () => openLoRA(m.civitai);
+            info.prepend(examples);
+            if (m.civitai.exampleCount)
+              examples.after(el("small", m.civitai.savedExamples + " of " +
+                m.civitai.exampleCount + " examples saved"));
           }
           d.append(info);
           if (!isEngine(m)) {

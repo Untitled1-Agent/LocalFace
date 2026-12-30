@@ -6,6 +6,8 @@ import errno
 import functools
 import hashlib
 import html
+from html.parser import HTMLParser
+import queue
 import tempfile
 import hmac
 import http.client
@@ -731,6 +733,9 @@ def catalog(query, filters=None):
                     version = source["versionId"]
                     guide = saved_guide(guide_path(source["site"], version), version)
                     if guide and guide["modelId"] == source["modelId"]:
+                        source["guideLayout"] = guide["layout"]
+                        source["exampleCount"] = len(guide["images"])
+                        source["savedExamples"] = saved_examples(guide)
                         source["description"] = (
                             guide["model"]["description"] or source["description"]
                         )
@@ -1042,6 +1047,70 @@ GUIDE_MEDIA = re.compile(
 )
 
 
+class CreatorText(HTMLParser):
+    """Keep typography only. No external embeds, attributes or executable markup."""
+
+    tags = {
+        "p",
+        "br",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "strong",
+        "b",
+        "i",
+        "em",
+        "ul",
+        "ol",
+        "li",
+        "code",
+        "pre",
+        "blockquote",
+        "hr",
+        "s",
+        "u",
+        "div",
+    }
+
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+        self.skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style", "iframe", "svg", "object"):
+            self.skip += 1
+        elif not self.skip and tag in self.tags:
+            self.parts.append("<" + tag + ">")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "iframe", "svg", "object"):
+            self.skip = max(0, self.skip - 1)
+        elif not self.skip and tag in self.tags and tag not in ("br", "hr"):
+            self.parts.append("</" + tag + ">")
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.parts.append(
+                html.escape(re.sub(r"https?://\S+", "", data, flags=re.I), quote=False)
+            )
+
+
+def typography(value):
+    if not isinstance(value, str):
+        return ""
+    parser = CreatorText()
+    try:
+        parser.feed(value[:48000])
+        parser.close()
+    except (ValueError, AssertionError, RecursionError):
+        return ""
+    return "".join(parser.parts)[:64000]
+
+
 def guide_fields(version, model):
     images = []
     for image in (version.get("images") or [])[:64]:
@@ -1055,6 +1124,13 @@ def guide_fields(version, model):
     return dict(
         id=public_id(version["id"]),
         modelId=public_id(version["modelId"]),
+        layout=2,
+        version=civi_text(version.get("version") or version.get("name")),
+        creator=civi_text(
+            version.get("creator") or (model.get("creator") or {}).get("username")
+        ),
+        modelText=typography(version.get("modelText", model.get("description"))),
+        versionText=typography(version.get("versionText", version.get("description"))),
         model=dict(
             name=civi_text(model.get("name")),
             type=civi_text(model.get("type")),
@@ -1079,22 +1155,33 @@ def saved_guide(path, number):
             path.parent.is_symlink()
             or path.is_symlink()
             or not path.is_file()
-            or path.stat().st_size > 256000
+            or path.stat().st_size > 1000000
         ):
             return None
         raw = json.loads(path.read_text())
         if raw["id"] == number:
-            return guide_fields(raw, raw["model"])
+            result = guide_fields(raw, raw["model"])
+            if raw.get("layout") != 2:
+                result["layout"] = 1
+            return result
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
         pass
     return None
 
 
-def studio_guide(site, number):
+GUIDE_LOCKS = [threading.Lock() for _ in range(64)]
+
+
+def studio_guide(site, number, *, refresh=False):
+    with GUIDE_LOCKS[hash((site, number)) % 64]:
+        return load_guide(site, number, refresh)
+
+
+def load_guide(site, number, refresh):
     path = guide_path(site, number)
     saved = saved_guide(path, number)
     try:
-        if saved and 0 <= time.time() - path.stat().st_mtime < 86400:
+        if saved and saved.get("layout") == 2 and not refresh:
             return saved
         version = civi_api(f"model-versions/{number}", site)
         if version.get("id") != number:
@@ -1108,15 +1195,16 @@ def studio_guide(site, number):
         if saved:
             return dict(saved, offline=True)
         raise
-    if not path.parent.is_symlink():
-        try:
-            path.parent.mkdir(exist_ok=True)
-            with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
-                stage = Path(tmp) / "guide"
-                stage.write_text(json.dumps(result))
-                stage.replace(path)
-        except OSError:
-            return dict(result, cacheError=True)
+    if path.parent.is_symlink():
+        return dict(result, cacheError=True)
+    try:
+        path.parent.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+            stage = Path(tmp) / "guide"
+            stage.write_text(json.dumps(result, ensure_ascii=False))
+            stage.replace(path)
+    except OSError:
+        return dict(result, cacheError=True)
     return result
 
 
@@ -1136,7 +1224,15 @@ def guide_media_type(body, kind):
     raise ValueError("Unsupported example format.")
 
 
+MEDIA_LOCKS = [threading.Lock() for _ in range(64)]
+
+
 def studio_guide_example(site, number, digest):
+    with MEDIA_LOCKS[hash(str(digest)) % 64]:
+        return read_guide_example(site, number, digest)
+
+
+def read_guide_example(site, number, digest):
     # The digest selects a public link in this exact saved version. It is
     # never authorization by itself, even when another version cached the file.
     if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
@@ -1194,6 +1290,91 @@ def studio_guide_example(site, number, digest):
     except (OSError, StorageError):
         pass  # A full or read-only share should not break a valid preview.
     return body, mime
+
+
+# One sequential worker keeps media transfers out of the model download queue.
+GUIDE_ACTIVE = False
+GUIDE_QUEUE = queue.Queue(maxsize=4096)
+GUIDE_PENDING = set()
+GUIDE_GUARD = threading.Lock()
+
+
+def queue_guide(site, version):
+    if not GUIDE_ACTIVE:
+        return
+    key = (site, version)
+    with GUIDE_GUARD:
+        if key not in GUIDE_PENDING and not GUIDE_QUEUE.full():
+            GUIDE_PENDING.add(key)
+            GUIDE_QUEUE.put_nowait(key)
+
+
+def cache_folder(folder):
+    try:
+        meta = civi_meta(read_card(folder).get("civitai", {}))
+        if meta["type"].lower() in ADAPTER_TAGS:
+            queue_guide(meta["site"], meta["versionId"])
+    except (ValueError, TypeError, KeyError, OSError, AttributeError):
+        pass
+
+
+def saved_examples(guide):
+    count = 0
+    for row in guide["images"]:
+        digest = hashlib.sha256(row["url"].encode()).hexdigest()
+        target = ROOT / ".localface-guides" / (digest + ".media")
+        try:
+            if (
+                not target.is_symlink()
+                and target.is_file()
+                and target.stat().st_size > 0
+            ):
+                count += 1
+        except OSError:
+            pass
+    return count
+
+
+def cache_library():
+    for folder in ROOT.iterdir():
+        if (
+            not folder.name.startswith(".")
+            and not folder.is_symlink()
+            and folder.is_dir()
+        ):
+            cache_folder(folder)
+    while True:
+        site, version = GUIDE_QUEUE.get()
+        try:
+            if not civi_key(site):
+                continue
+            guide = studio_guide(site, version)
+            for row in guide["images"]:
+                digest = hashlib.sha256(row["url"].encode()).hexdigest()
+                target = guide_path(site, version).parent / (digest + ".media")
+                if target.is_file() and target.stat().st_size:
+                    continue
+                try:
+                    check_space(48 * 1024**2)
+                    studio_guide_example(site, version, digest)
+                except (ValueError, OSError, http.client.HTTPException):
+                    continue
+                finally:
+                    time.sleep(0.25)
+        except (
+            ValueError,
+            StorageError,
+            OSError,
+            http.client.HTTPException,
+            KeyError,
+            TypeError,
+        ):
+            pass
+        finally:
+            with GUIDE_GUARD:
+                GUIDE_PENDING.discard((site, version))
+            GUIDE_QUEUE.task_done()
+            time.sleep(0.3)
 
 
 def civi_meta(record):
@@ -1722,6 +1903,7 @@ def download(data, *, release=None):
                     # An untracked download is always retained.
                     pass
             stage.rename(folder)
+            cache_folder(folder)
             save_hashes(records)
         finally:
             if stage.exists():
@@ -2685,6 +2867,7 @@ def receive_upload(stream, length):
         if dest.exists() or dest.is_symlink():
             raise FileExistsError()
         stage.rename(dest)
+        cache_folder(dest)
         save_hashes(records)
         return {"ok": True, "id": name}
     finally:
@@ -2757,7 +2940,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+            "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
         )
         self.end_headers()
         if self.command != "HEAD":
@@ -2783,11 +2966,31 @@ class Handler(BaseHTTPRequestHandler):
                 }
             )
         site = data.get("site")
-        if site not in CIVI_SITES or not civi_key(site):
-            raise ValueError("Configure the selected site's API key in LocalFace.")
         number = public_id(data["id"])
+        if site not in CIVI_SITES or (
+            not civi_key(site)
+            and not (
+                data.get("kind") in ("guide", "gallery", "guide-example")
+                and saved_guide(guide_path(site, number), number)
+            )
+        ):
+            raise ValueError("Configure the selected site's API key in LocalFace.")
         if data.get("kind") == "guide":
-            return self.send(studio_guide(site, number))
+            guide = studio_guide(site, number, refresh=data.get("refresh") is True)
+            if guide.get("layout") == 2 and not guide.get("cacheError"):
+                queue_guide(site, number)
+            return self.send(guide)
+        if data.get("kind") == "gallery":
+            guide = studio_guide(site, number, refresh=data.get("refresh") is True)
+            rows = []
+            for row in guide["images"]:
+                digest = hashlib.sha256(row["url"].encode()).hexdigest()
+                rows.append(dict(type=row["type"], token=digest))
+            if not guide.get("cacheError"):
+                queue_guide(site, number)
+            return self.send(
+                dict(guide, images=rows, savedExamples=saved_examples(guide))
+            )
         if data.get("kind") == "guide-example":
             body, mime = studio_guide_example(site, number, data.get("example"))
             return self.send(body, kind=mime)
@@ -3040,7 +3243,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(PACKAGES)
         if u.path.startswith("/hash-progress/"):
             try:
-                path = safe(unquote(u.path[len("/hash-progress/"):]))
+                path = safe(unquote(u.path[len("/hash-progress/") :]))
                 st = path.stat()
                 if not path.is_file():
                     raise ValueError()
@@ -3423,9 +3626,14 @@ class Handler(BaseHTTPRequestHandler):
                 if (
                     not data.get("repo")
                     or "civitai" in data
-                    or (data.get("confirm") is not True and data.get("terms") is not True)
+                    or (
+                        data.get("confirm") is not True
+                        and data.get("terms") is not True
+                    )
                 ):
-                    raise ValueError("Confirm the selected repository and files before importing.")
+                    raise ValueError(
+                        "Confirm the selected repository and files before importing."
+                    )
                 data["hubRoute"] = True
                 self.path = "/api/import"
             if self.path == "/api/preview":
@@ -3526,5 +3734,7 @@ if __name__ == "__main__":
         ):
             shutil.rmtree(entry, ignore_errors=True)
     UPDATES.update(read_updates())
+    GUIDE_ACTIVE = True
+    threading.Thread(target=cache_library, daemon=True).start()
     threading.Thread(target=schedule, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", 8090), Handler).serve_forever()
