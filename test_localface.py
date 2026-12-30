@@ -198,6 +198,24 @@ class Library(unittest.TestCase):
                     policy.package(family, {**data, **invalid}, version)
         self.assertTrue(policy.newer("Runtime-oMLX-0.10.0", "Runtime-oMLX-0.9.9"))
 
+    def test_variant_selectors(self):
+        for site in ("https://civitai.red", "https://civitai.com"):
+            stem = site + "/api/download/models/11"
+            params = "?type=Model&format=GGUF&size=full&fp=fp16"
+            f = dict(id=45, downloadUrl=stem + params)
+            suffix = server.civi_variant(f, 11)
+            self.assertEqual(suffix, "&" + params[1:])
+            self.assertTrue(server.CIVI_ROUTE.fullmatch(stem + "?fileId=45" + suffix))
+            for invalid in [
+                stem + params + "&token=x",
+                stem + params + "&fileId=46",
+                stem.replace("11", "12") + params,
+                "https://other.invalid/" + params,
+            ]:
+                self.assertEqual(
+                    server.civi_variant(dict(f, downloadUrl=invalid), 11), ""
+                )
+
     def test_save_verified_updates(self):
         from io import BytesIO
 
@@ -1529,6 +1547,8 @@ class Library(unittest.TestCase):
             self.assertTrue(server.LOCK.acquire(False))
             server.download(data)
             self.assertIn("Checksum", server.TASK["message"])
+            self.assertIn("model-21.safetensors", server.TASK["message"])
+            self.assertIn("received", server.TASK["message"])
             self.assertEqual(list(server.ROOT.iterdir()), [self.model])
             self.assertTrue(server.LOCK.acquire(False))
             server.download(data)

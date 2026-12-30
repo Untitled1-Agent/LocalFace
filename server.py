@@ -903,7 +903,7 @@ CIVI_DIR = Path(__file__).resolve().parent
 CIVI_ROUTE = re.compile(
     r"https://civitai\.(?:com|red)/api/(?:"
     r"trpc/image\.getGenerationData\?input=%7B%22json%22%3A%7B%22id%22%3A[1-9][0-9]{0,11}%7D%7D|"
-    r"v1/images\?imageId=[1-9][0-9]{0,11}&withMeta=true&nsfw=X|v1/(?:models|model-versions)/[1-9][0-9]*|download/models/[1-9][0-9]*\?fileId=[1-9][0-9]*)"
+    r"v1/images\?imageId=[1-9][0-9]{0,11}&withMeta=true&nsfw=X|v1/(?:models|model-versions)/[1-9][0-9]*|download/models/[1-9][0-9]*\?fileId=[1-9][0-9]*(?:&(?:type|format|size|fp)=(?:[a-zA-Z0-9._-]|%20){1,48}){0,4})"
 )
 CIVI_ACCESS = "Civitai requires public download access or an authorized API key for this site. Check Admin. Upload a file you have permission to use instead. Never paste credentials."
 CIVI_LINK = "Paste a public Civitai model, version or download link without tokens or extra parameters."
@@ -1411,6 +1411,24 @@ def civi_meta(record):
     return result
 
 
+def civi_variant(file, version):
+    """Retain the publisher's variant selectors without accepting a foreign URL."""
+    try:
+        raw = file.get("downloadUrl", "")
+        _, number, params = civi_source(raw)
+        if number != version or params.get("fileId", file["id"]) != file["id"]:
+            return ""
+        if urlsplit(raw).path.rstrip("/") != f"/api/download/models/{version}":
+            return ""
+        return "".join(
+            "&" + k + "=" + quote(params[k], safe="")
+            for k in ("type", "format", "size", "fp")
+            if k in params
+        )
+    except (TypeError, ValueError, KeyError):
+        return ""
+
+
 def civi_lookup(raw, *, for_upload=False):
     model_id, version_id, params = civi_source(raw)
     site = civi_origin(raw)
@@ -1496,6 +1514,7 @@ def civi_lookup(raw, *, for_upload=False):
                 format=civi_text(fields.get("format")),
                 fp=civi_text(fields.get("fp")),
                 variant=civi_text(fields.get("size")),
+                selectors=civi_variant(f, version_id),
             )
         )
     if not files or len(files) != len({f["id"] for f in files}):
@@ -1769,7 +1788,7 @@ def download(data, *, release=None):
             files = [
                 dict(
                     **file,
-                    url=f"{source['site']}/api/download/models/{source['versionId']}?fileId={file['id']}",
+                    url=f"{source['site']}/api/download/models/{source['versionId']}?fileId={file['id']}{file.get('selectors', '')}",
                 )
             ]
         elif repo:
@@ -1867,7 +1886,11 @@ def download(data, *, release=None):
                     ):
                         raise ValueError("Incomplete file")
                     if f.get("sha256") and sha.hexdigest() != f["sha256"].lower():
-                        raise ValueError("Checksum mismatch")
+                        raise ValueError(
+                            f"Checksum mismatch for {f['name']}. Expected SHA-256 "
+                            f"{f['sha256'][:16].lower()}…, received {sha.hexdigest()[:16]}…. "
+                            "The download was discarded. Refresh the source and verify the selected file before retrying."
+                        )
                     record_hash(records, folder.name, f["name"], out, sha)
             space.refresh()
             options = settings(data)
@@ -2902,7 +2925,9 @@ def studio_workflow(site, version, file, sha):
     ):
         raise ValueError("Choose a verified JSON or ZIP workflow up to 5 MiB.")
     number, file_id = public_id(version["id"]), public_id(file["id"])
-    url = f"{site}/api/download/models/{number}?fileId={file_id}"
+    url = f"{site}/api/download/models/{number}?fileId={file_id}" + civi_variant(
+        file, number
+    )
     with upstream(url, account=True) as response:
         body = response.read(limit + 1)
     if len(body) > limit or hashlib.sha256(body).hexdigest() != sha:
@@ -3223,7 +3248,9 @@ class Handler(BaseHTTPRequestHandler):
         if not 0 < size <= 24 * 1024**3:
             raise ValueError("Unsupported file size.")
         with upstream(
-            f"{site}/api/download/models/{number}?fileId={file_id}", account=True
+            f"{site}/api/download/models/{number}?fileId={file_id}"
+            + civi_variant(file, number),
+            account=True,
         ) as response:
             if int(response.getheader("Content-Length", str(size))) != size:
                 raise ValueError("File size changed.")
