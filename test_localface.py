@@ -885,6 +885,33 @@ class Library(unittest.TestCase):
                 self.assertEqual(fetch.call_count, 2)
                 self.assertTrue(server.studio_guide(site, 12, refresh=True)["offline"])
 
+    def test_checkpoint_details_prefetch_and_offline_inventory(self):
+        site = "https://civitai.red"
+        record = dict(site=site, modelId=14, versionId=81, type="Checkpoint",
+                      name="Sky", description="<b>Original</b>", versionNotes="v2")
+        server.save_meta(self.model, dict(civitai=record))
+        with patch.object(server, "queue_guide") as queue:
+            server.cache_folder(self.model)
+            queue.assert_called_once_with(site, 81)
+        self.assertEqual(server.catalog("")[0]["civitai"]["description"], "Original")
+        path = server.guide_path(site, 81)
+        path.parent.mkdir()
+        path.write_text(json.dumps(server.guide_fields(
+            dict(id=81, modelId=14, name="v2", description="Version notes",
+                 images=[dict(type="video",url="https://image.civitai.red/sky.mp4")]),
+            dict(name="Sky", type="Checkpoint", description="<p>Saved checkpoint guide</p>"),
+        )))
+        with patch.object(server, "civi_api", side_effect=AssertionError):
+            source = server.catalog("Saved checkpoint guide")[0]["civitai"]
+            self.assertEqual(source["versionNotes"], "Version notes")
+            self.assertEqual(source["exampleCount"], 1)
+            self.assertEqual(source["savedExamples"], 0)
+            code, body = self.get("/api/studio-civitai", {"X-Admin-Key":server.KEY},
+                                  dict(kind="gallery", site=site, id=81))
+            self.assertEqual(code, 200)
+            self.assertEqual(json.loads(body)["images"][0]["type"], "video")
+            self.assertNotIn(b"sky.mp4", body)
+
     def test_guide_layout_and_private_gallery(self):
         site = server.CIVI
         request = dict(site=site, kind="gallery", id=19)
@@ -1515,7 +1542,9 @@ class Library(unittest.TestCase):
             self.assertEqual(result["kind"], "video")
             self.assertEqual([f["id"] for f in result["files"]], [21])
             self.assertEqual(result["files"][0]["size"], 3)
-            self.assertNotIn("untrusted", json.dumps(result))
+            self.assertEqual(result["civitai"]["description"], "untrusted")
+            self.assertNotIn("<h1>", json.dumps(result))
+            self.assertNotIn("https://example.org/untrusted", json.dumps(result))
             with self.assertRaisesRegex(ValueError, "matching"):
                 server.civi_lookup(page + "&fileId=9")
             with patch.dict(version, paidAccess=True):

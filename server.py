@@ -729,22 +729,21 @@ def catalog(query, filters=None):
         if isinstance(meta.get("civitai"), dict):
             try:
                 item["civitai"] = source = civi_meta(meta["civitai"])
-                if source["type"].lower() in ADAPTER_TAGS:
-                    version = source["versionId"]
-                    guide = saved_guide(guide_path(source["site"], version), version)
-                    if guide and guide["modelId"] == source["modelId"]:
-                        source["guideLayout"] = guide["layout"]
-                        source["exampleCount"] = len(guide["images"])
-                        source["savedExamples"] = saved_examples(guide)
-                        source["description"] = (
-                            guide["model"]["description"] or source["description"]
-                        )
-                        source["versionNotes"] = (
-                            guide["description"] or source["versionNotes"]
-                        )
-                        source["trainedWords"] = (
-                            guide["trainedWords"] or source["trainedWords"]
-                        )
+                version = source["versionId"]
+                guide = saved_guide(guide_path(source["site"], version), version)
+                if guide and guide["modelId"] == source["modelId"]:
+                    source["guideLayout"] = guide["layout"]
+                    source["exampleCount"] = len(guide["images"])
+                    source["savedExamples"] = saved_examples(guide)
+                    source["description"] = (
+                        guide["model"]["description"] or source["description"]
+                    )
+                    source["versionNotes"] = (
+                        guide["description"] or source["versionNotes"]
+                    )
+                    source["trainedWords"] = (
+                        guide["trainedWords"] or source["trainedWords"]
+                    )
             except (TypeError, KeyError, ValueError):
                 pass
         elif "civiSource" in meta:
@@ -1312,8 +1311,7 @@ def queue_guide(site, version):
 def cache_folder(folder):
     try:
         meta = civi_meta(read_card(folder).get("civitai", {}))
-        if meta["type"].lower() in ADAPTER_TAGS:
-            queue_guide(meta["site"], meta["versionId"])
+        queue_guide(meta["site"], meta["versionId"])
     except (ValueError, TypeError, KeyError, OSError, AttributeError):
         pass
 
@@ -1393,9 +1391,8 @@ def civi_meta(record):
     )
     for key in ("name", "creator", "version", "baseModel", "type", "license"):
         result[key] = civi_text(record.get(key))
-    if result["type"].lower() in ADAPTER_TAGS:
-        result["description"] = creator_notes(record.get("description"))
-        result["versionNotes"] = creator_notes(record.get("versionNotes"))
+    result["description"] = creator_notes(record.get("description"))
+    result["versionNotes"] = creator_notes(record.get("versionNotes"))
     for key in ("allowNoCredit", "allowDerivatives", "allowDifferentLicense"):
         if isinstance(record.get(key), bool):
             result[key] = record[key]
@@ -2952,7 +2949,7 @@ def lora_note(data):
     if not isinstance(key, str) or not re.fullmatch(
         r"version:[1-9][0-9]{0,14}|file:[^\x00-\x1f]{1,2400}", key
     ):
-        raise ValueError("Choose a LoRA first.")
+        raise ValueError("Choose a model or LoRA first.")
     root = ROOT / ".localface-notes"
     path = root / (hashlib.sha256(key.encode()).hexdigest() + ".json")
     with EDIT_LOCK:

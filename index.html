@@ -1335,6 +1335,18 @@
       font-weight: 620;
       letter-spacing: -0.018em;
     }
+    .resourcePreview {
+      background: transparent;
+      color: #12634c;
+      margin-top: 5px;
+      padding: 3px 0;
+      font-size: 13px;
+      font-weight: 650;
+      min-height: 0;
+      text-align: left;
+      border: none;
+    }
+    .resourcePreview:hover { text-decoration: underline; }
     .typeLabel {
       background: #eaf0ee;
       color: #36564b;
@@ -1609,6 +1621,7 @@
     }
     .loFact,
     .loWords {
+      overflow-wrap: anywhere;
       border-top: 1px solid #d9e5df;
       padding-top: 10px;
       line-height: 1.45;
@@ -1854,7 +1867,7 @@
       </div>
     </section>
     <div class="switch">
-      <button id="models" aria-pressed="true">Models &amp; LoRAs</button
+      <button id="models" aria-pressed="true">Browse models &amp; LoRAs</button
       ><button id="runtimes" aria-pressed="false">Runtimes</button
       ><select aria-label="Model type" id="category" hidden>
         <option value="">All types</option>
@@ -1969,7 +1982,7 @@
   <dialog id="loraDetails" aria-labelledby="loraTitle">
     <form method="dialog">
       <h2 id="loraTitle">LoRA details</h2>
-      <button aria-label="Close LoRA details">✕</button>
+      <button aria-label="Close library details">✕</button>
     </form>
     <div id="loraContent"></div>
   </dialog>
@@ -3354,8 +3367,9 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
       field.rows = 3;
       field.maxLength = 12000;
       field.disabled = true;
-      field.placeholder =
-        "What worked? Try strength, trigger words or prompt ideas.";
+      field.placeholder = resource.adapter
+        ? "What worked? Try strength, trigger words or prompt ideas."
+        : "Save useful settings, compatible LoRAs or prompt ideas.";
       status.setAttribute("role", "status");
       save.type = reload.type = "button";
       save.disabled = true;
@@ -3502,17 +3516,16 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
     let closeGallery = () => {};
     function loraPage(dialog, title, content, data, fetchMedia, refresh) {
       closeGallery();
-      title.textContent = data.name || "LoRA";
+      title.textContent = data.name || data.kind;
       const meta = el("div", "", "loByline"),
         main = el("div", "", "loMain"),
         gallery = el("section", "", "loGallery"),
         facts = el("aside", "", "loFacts"),
         notes = el("div", "", "loNotes"),
         footer = el("footer", "", "loFoot");
-      meta.append(
-        el("span", "LoRA"),
-        el("strong", data.version || "Version " + (data.versionId || "details")),
-      );
+      meta.append(el("span", data.kind));
+      if (data.version || data.versionId)
+        meta.append(el("strong", data.version || "Version " + data.versionId));
       if (data.creator) meta.append(el("span", "by " + data.creator));
       if (data.url?.startsWith("https://")) {
         const a = el("a", "View source ↗");
@@ -3554,11 +3567,18 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
         }
         facts.append(triggers);
       }
+      fact("Format", data.format);
+      fact("Precision", data.quant);
+      fact("On NAS", data.storage);
       fact("File", data.file);
+      fact("Inputs", data.inputs);
+      fact("Outputs", data.outputs);
+      fact("Runtimes", data.runtimes);
+      fact("Tags", data.tags);
       fact("License", data.license);
       main.append(gallery, facts);
       for (const [heading, rich, plain] of [
-        ["About this LoRA", data.modelText, data.description],
+        [data.adapter ? "About this LoRA" : "About this model", data.modelText, data.description],
         ["Version notes", data.versionText, data.versionNotes],
       ]) {
         const body = creatorBody(rich, plain);
@@ -3704,10 +3724,10 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
       )
         e.target.close();
     };
-    async function openLoRA(meta, refresh = false) {
+    async function openResource(meta, refresh = false) {
       if (!signed)
         return manage(
-          () => openLoRA(meta, refresh),
+          () => openResource(meta, refresh),
           "Sign in to see saved examples and creator notes.",
         );
       const dialog = $("loraDetails"),
@@ -3721,6 +3741,15 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
           $("loraContent"),
           {
             editor,
+            kind: meta.kind,
+            adapter: meta.adapter,
+            storage: meta.storage,
+            format: meta.format,
+            quant: meta.quant,
+            tags: meta.tags,
+            inputs: meta.inputs,
+            outputs: meta.outputs,
+            runtimes: meta.runtimes,
             name: info.model?.name || meta.name,
             creator: info.creator || meta.creator,
             version: info.version || meta.version,
@@ -3754,7 +3783,7 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
             if (!res.ok) throw Error();
             return res.blob();
           },
-          loading || !meta.versionId ? null : () => openLoRA(meta, true),
+          loading || !meta.versionId ? null : () => openResource(meta, true),
         );
       }
       if (!meta.versionId) {
@@ -4614,6 +4643,37 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
           el("span", bytes(m.size)),
           el("small", n + " file" + (n === 1 ? "" : "s")),
         );
+        const resource = (file) => ({
+          ...m.civitai,
+          name: m.civitai?.name || name,
+          creator: m.civitai?.creator || creator,
+          libraryItem: m.id,
+          filename: m.civitai?.filename || file?.name,
+          url: m.civitai?.url || m.originUrl || m.civiSource,
+          baseModel: base,
+          license: m.civitai?.license || m.license,
+          description: m.civitai?.description || m.description,
+          kind: kind === "adapter" ? "LoRA" : m.civitai?.type || labels[kind] || "Model",
+          adapter: kind === "adapter",
+          storage: bytes(m.size) + " · " + n + (n === 1 ? " file" : " files"),
+          format: format.join(", "), quant: quant.join(", "),
+          tags: m.tags.join(", "),
+          inputs: m.inputs.map((v) => names("inputs",v)).join(", "),
+          outputs: m.outputs.map((v) => names("outputs",v)).join(", "),
+          runtimes: m.runtimes.map((id) => find(id)?.title || id).join(", "),
+        });
+        const main = m.files.find(f => /\.(gguf|safetensors|ckpt|pt|pth|bin|onnx)$/i.test(f.name)) || m.files[0];
+        if (!isEngine(m)) {
+          const preview = el("button", m.civitai ? "Examples & details" : "View details", "resourcePreview");
+          preview.type = "button";
+          preview.setAttribute("aria-label", preview.textContent + " · " + name);
+          preview.onclick = (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            openResource(resource(main));
+          };
+          label.append(preview);
+        }
         s.append(badge, label, origin, size);
         d.append(s);
         function expand() {
@@ -4656,14 +4716,9 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
             connect.onclick = () => hubConnect(m);
             info.append(connect);
           }
-          if (m.civitai && (m.kind === "adapter" || /lora|lycoris|locon/i.test(m.civitai.type))) {
-            const examples = el("button", "Examples & details", "primary");
-            examples.onclick = () => openLoRA(m.civitai);
-            info.prepend(examples);
-            if (m.civitai.exampleCount)
-              examples.after(el("small", m.civitai.savedExamples + " of " +
-                m.civitai.exampleCount + " examples saved"));
-          }
+          if (m.civitai?.exampleCount)
+            info.prepend(el("small", m.civitai.savedExamples + " of " +
+              m.civitai.exampleCount + " examples saved"));
           d.append(info);
           if (!isEngine(m)) {
             d.append(memoryLine(m.files, m.kind));
@@ -4691,12 +4746,9 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
               }
             };
             row.append(a, el("small", bytes(f.size)), copy);
-            if (kind === "adapter" && !m.civitai) {
+            if (!isEngine(m) && !m.civitai && n > 1) {
               const notes = el("button", "Library notes");
-              notes.onclick = () => openLoRA({
-                name, libraryItem: m.id, filename: f.name, url: m.originUrl,
-                description: m.description, baseModel: base,
-              });
+              notes.onclick = () => openResource(resource(f));
               row.append(notes);
             }
             d.append(row);
