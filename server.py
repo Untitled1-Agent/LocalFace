@@ -1,6 +1,7 @@
 """LocalFace: a LAN model library. No database or inference runtime."""
 
 import releases
+import origins
 import errno
 import functools
 import hashlib
@@ -407,6 +408,7 @@ def search_text(item):
         values.append("fully open source")
     for k in ("id", "title", "description", "repo", "revision", *FIELDS):
         values.extend(item[k] if isinstance(item[k], list) else [item[k]])
+    values.extend((item.get("originUrl", ""), item.get("originRevision", "")))
     if item.get("civiSource"):
         values.extend(("Civitai", item["civiSource"]))
     if item.get("civitai"):
@@ -634,28 +636,71 @@ def hub_tree(item):
     return tree
 
 
+def folder_files(folder):
+    files = []
+    for f in sorted(folder.rglob("*")):
+        try:
+            rel = f.relative_to(ROOT).as_posix()
+            if safe(rel).is_file():
+                st = f.stat()
+                files.append(
+                    dict(
+                        name=f.relative_to(folder).as_posix(),
+                        size=st.st_size,
+                        oid=blob_id(rel, st),
+                        url="/files/" + quote(rel),
+                        modified=int(st.st_mtime),
+                    )
+                )
+        except (OSError, ValueError):
+            continue
+    return files
+
+
+def origin_fields(data):
+    raw = data.get("originUrl", "")
+    url = origins.clean(raw)
+    if raw and not url:
+        raise ValueError("Enter a public model or release link without credentials.")
+    revision = data.get("originRevision", "")
+    if revision and not (
+        url.startswith("https://huggingface.co/")
+        and isinstance(revision, str)
+        and re.fullmatch("[0-9a-f]{40}", revision)
+    ):
+        raise ValueError("Use the full Hugging Face commit ID.")
+    return dict(originUrl=url, originRevision=revision or "")
+
+
+def backfill_origin(data):
+    """Authenticated Studio reconciliation. Bind metadata to the current NAS file."""
+    name = data.get("id")
+    if not isinstance(name, str) or "/" in name:
+        raise ValueError("Choose one model folder.")
+    fields = origin_fields(data)
+    if not fields["originUrl"]:
+        raise ValueError("Provide the original model link.")
+    with EDIT_LOCK:
+        folder = safe(name)
+        files = folder_files(folder)
+        if not any(f["oid"] == data.get("oid") for f in files):
+            raise ValueError("File changed. Refresh the NAS library and retry.")
+        meta = read_card(folder)
+        current = origins.source(dict(meta, id=name, files=files), PACKAGES)
+        if current:
+            return dict(ok=True, changed=False, originUrl=current)
+        meta.update(fields)
+        save_meta(folder, meta)
+        return dict(ok=True, changed=True, **fields)
+
+
 def catalog(query, filters=None):
     groups = []
+    hashes = hash_index()
     for folder in sorted(ROOT.iterdir(), key=lambda p: p.name.lower()):
         if folder.name.startswith(".") or folder.is_symlink() or not folder.is_dir():
             continue
-        files = []
-        for f in sorted(folder.rglob("*")):
-            try:
-                rel = f.relative_to(ROOT).as_posix()
-                if safe(rel).is_file():
-                    st = f.stat()
-                    files.append(
-                        dict(
-                            name=f.relative_to(folder).as_posix(),
-                            size=st.st_size,
-                            oid=blob_id(rel, st),
-                            url="/files/" + quote(rel),
-                            modified=int(st.st_mtime),
-                        )
-                    )
-            except (OSError, ValueError):
-                continue
+        files = folder_files(folder)
         try:
             meta = read_card(folder)
         except (OSError, ValueError, RecursionError):
@@ -702,6 +747,21 @@ def catalog(query, filters=None):
                 item["civiSource"] = civi_reference(meta["civiSource"])
             except ValueError:
                 pass
+        item["fileHashes"] = {
+            f["name"]: record[1]
+            for f in files
+            if (record := hashes.get(folder.name + "/" + f["name"]))
+            and record[0] == f["oid"]
+        }
+        item["originUrl"] = origins.source(
+            dict(item, originUrl=meta.get("originUrl", "")), PACKAGES
+        )
+        if not item["originUrl"]:
+            item.update(origins.conversion(folder))
+        if item["originUrl"].startswith("https://huggingface.co/"):
+            rev = meta.get("originRevision") or item["revision"]
+            if isinstance(rev, str) and re.fullmatch("[a-f0-9]{40}", rev):
+                item["originRevision"] = rev
         item.update(offline_info(item))
         if item["kind"] in ("image", "video") and isinstance(meta.get("tags"), list):
             task = next(
@@ -732,13 +792,104 @@ def catalog(query, filters=None):
     ]
 
 
-@functools.lru_cache(maxsize=2048)
+# Index private server state outside model folders. The SMB library is
+# writable by users, so a plain sidecar is never evidence of a file digest.
+HASH_LOCK = threading.Lock()
+HASH_LIMIT = 64 * 1024**2
+
+
+def hash_index():
+    path = ROOT / ".localface-hashes"
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > HASH_LIMIT:
+            return {}
+        with path.open("rb") as stream:
+            signature, payload = stream.read(HASH_LIMIT + 1).split(b"\n", 1)
+        if hmac.compare_digest(
+            signature,
+            hmac.digest(KEY.encode(), b"hashes:" + payload, "sha256").hex().encode(),
+        ):
+            return json.loads(payload)
+    except (ValueError, OSError):
+        pass
+    return {}
+
+
+def save_hashes(records):
+    # Atomic replacement lets other threads read a consistent snapshot.
+    # Cache failure must never turn a completed transfer into a failed one.
+    if not records:
+        return
+    with HASH_LOCK:
+        tmp = ROOT / (".localface-hashes-" + secrets.token_hex(12))
+        try:
+            index = hash_index()
+            index.update(records)
+            payload = json.dumps(index, separators=(",", ":")).encode()
+            if len(payload) + 65 > HASH_LIMIT:
+                return
+            with tmp.open("xb") as stream:
+                stream.write(
+                    hmac.digest(KEY.encode(), b"hashes:" + payload, "sha256")
+                    .hex()
+                    .encode()
+                    + b"\n"
+                    + payload
+                )
+            tmp.replace(ROOT / ".localface-hashes")
+        except OSError:
+            pass
+        finally:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def record_hash(records, folder, name, stream, digest):
+    stream.flush()
+    relative = folder + "/" + name
+    records[relative] = [
+        blob_id(relative, os.fstat(stream.fileno())),
+        digest.hexdigest(),
+    ]
+
+
+# Deduplicate concurrent readers and expose only counters, never file paths.
+HASH_PROGRESS = {}
+HASH_READERS = [threading.Lock() for _ in range(64)]
+
+
 def checksum(path, signature):
+    with HASH_READERS[hash(signature) % len(HASH_READERS)]:
+        return _verified_checksum(path, signature)
+
+
+@functools.lru_cache(maxsize=2048)
+def _verified_checksum(path, signature):
+    relative = path.relative_to(ROOT).as_posix()
+    saved = hash_index().get(relative)
+    if saved and saved[0] == signature:
+        return saved[1]
     with path.open("rb") as f:
+        if blob_id(relative, os.fstat(f.fileno())) != signature:
+            raise ValueError("File changed before verification.")
         sha = hashlib.sha256()
-        while data := f.read(4 * 1024 * 1024):
-            sha.update(data)
-        return sha.hexdigest()
+        try:
+            HASH_PROGRESS[signature] = 0
+            while data := f.read(4 * 1024 * 1024):
+                sha.update(data)
+                HASH_PROGRESS[signature] = f.tell()
+            if blob_id(relative, os.fstat(f.fileno())) != signature:
+                raise ValueError("File changed during verification.")
+            digest = sha.hexdigest()
+            save_hashes({relative: [signature, digest]})
+            return digest
+        finally:
+            HASH_PROGRESS.pop(signature, None)
+
+
+checksum.cache_clear = _verified_checksum.cache_clear
 
 
 CIVI = "https://civitai.com"
@@ -1305,7 +1456,9 @@ def upstream(url, *, official=False, account=False, guide_media=False):
         res.close()
         if res.status not in (301, 302, 303, 307, 308) or not location:
             if civitai:
-                raise CivitaiHTTPError(res.status, "The file or version request failed.", hop > 0)
+                raise CivitaiHTTPError(
+                    res.status, "The file or version request failed.", hop > 0
+                )
             raise ValueError(
                 f"Upstream HTTP {res.status}. Check the public URL or repository."
             )
@@ -1476,6 +1629,7 @@ def download(data, *, release=None):
         space = TransferSpace(sum(f.get("size") or 0 for f in files))
         stage = ROOT / (".localface-import-" + secrets.token_hex(12))
         stage.mkdir()
+        records = {}
         try:
             for i, f in enumerate(files):
                 safe(f["name"])
@@ -1533,6 +1687,7 @@ def download(data, *, release=None):
                         raise ValueError("Incomplete file")
                     if f.get("sha256") and sha.hexdigest() != f["sha256"].lower():
                         raise ValueError("Checksum mismatch")
+                    record_hash(records, folder.name, f["name"], out, sha)
             space.refresh()
             options = settings(data)
             if provenance:
@@ -1541,9 +1696,13 @@ def download(data, *, release=None):
                 media = generation_kind(info.get("metadata", {}).get("tags"))
                 if media:
                     options["kind"] = media
+            origin = origins.source(
+                dict(id=data["id"], repo=repo, files=files, **provenance), PACKAGES
+            ) or origins.clean(data.get("url", ""))
             save_meta(
                 stage,
                 dict(
+                    originUrl=origin,
                     repo=repo,
                     revision=info["revision"] if repo else "",
                     **options,
@@ -1563,6 +1722,7 @@ def download(data, *, release=None):
                     # An untracked download is always retained.
                     pass
             stage.rename(folder)
+            save_hashes(records)
         finally:
             if stage.exists():
                 shutil.rmtree(stage)
@@ -2469,12 +2629,19 @@ def receive_upload(stream, length):
         }
     elif "civiSource" in data:
         metadata["civiSource"] = civi_reference(data["civiSource"])
+    elif "originUrl" in data or "originRevision" in data:
+        # Informational only. An upload is not a verified Hub checkout.
+        metadata.update(origin_fields(data))
+    metadata["originUrl"] = origins.source(
+        dict(metadata, id=name, files=files), PACKAGES
+    )
     space = TransferSpace(total)
     stage = ROOT / (".localface-import-" + secrets.token_hex(12))
     stage.mkdir(mode=0o700)
     try:
+        records = {}
         for entry in files:
-            digest = hashlib.sha256() if "sha256" in entry else None
+            digest = hashlib.sha256()
             parts = entry["name"].split("/")
             fd = os.open(stage, os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
@@ -2496,11 +2663,10 @@ def receive_upload(stream, length):
                         if not chunk:
                             raise ValueError("Upload interrupted")
                         space.write(out, chunk)
-                        if digest is not None:
-                            digest.update(chunk)
+                        digest.update(chunk)
                         remaining -= len(chunk)
                     if (
-                        digest is not None
+                        "sha256" in entry
                         and digest.hexdigest() != entry["sha256"].lower()
                     ):
                         raise ValueError(
@@ -2508,6 +2674,7 @@ def receive_upload(stream, length):
                             if "civitai" in data
                             else "SHA-256 mismatch. Check the uploaded file and retry."
                         )
+                    record_hash(records, name, entry["name"], out, digest)
             finally:
                 os.close(fd)
         if stage.is_symlink():
@@ -2518,6 +2685,7 @@ def receive_upload(stream, length):
         if dest.exists() or dest.is_symlink():
             raise FileExistsError()
         stage.rename(dest)
+        save_hashes(records)
         return {"ok": True, "id": name}
     finally:
         if stage.exists() and not stage.is_symlink():
@@ -2609,6 +2777,7 @@ class Handler(BaseHTTPRequestHandler):
                     "workflowFiles": True,
                     "generationData": True,
                     "uploadHashes": True,
+                    "originLinks": True,
                     "freeBytes": free,
                     "reserveBytes": RESERVE,
                 }
@@ -2751,16 +2920,22 @@ class Handler(BaseHTTPRequestHandler):
                 kind="application/octet-stream",
             )
         if not file or file.get("type") not in ("Model", "Diffusion Model"):
-            raise ValueError("Selected model file unavailable. Review the version again.")
+            raise ValueError(
+                "Selected model file unavailable. Review the version again."
+            )
         # Match Studio's tensor formats. Studio verifies the downloaded digest
         # and parses weights with its format-specific validators before use.
         name = str(file.get("name") or "").lower()
         kind = str((version.get("model") or {}).get("type") or "").lower()
-        if not name.endswith((".safetensors", ".sft", ".gguf", ".ckpt", ".pt", ".pth", ".bin")):
+        if not name.endswith(
+            (".safetensors", ".sft", ".gguf", ".ckpt", ".pt", ".pth", ".bin")
+        ):
             raise ValueError("Unsupported model file format.")
         if name.endswith(".gguf") and kind in ("lora", "locon", "lycoris", "dora"):
             raise ValueError("GGUF LoRAs are not supported.")
-        if any(file.get(k) != "Success" for k in ("virusScanResult", "pickleScanResult")):
+        if any(
+            file.get(k) != "Success" for k in ("virusScanResult", "pickleScanResult")
+        ):
             raise ValueError("Civitai has not confirmed both file scans.")
         if not (
             re.fullmatch("[a-f0-9]{64}", data.get("sha", ""))
@@ -2863,15 +3038,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(update_status())
         if u.path == "/api/packages":
             return self.send(PACKAGES)
+        if u.path.startswith("/hash-progress/"):
+            try:
+                path = safe(unquote(u.path[len("/hash-progress/"):]))
+                st = path.stat()
+                if not path.is_file():
+                    raise ValueError()
+                oid = blob_id(path.relative_to(ROOT).as_posix(), st)
+                return self.send(dict(done=HASH_PROGRESS.get(oid, 0), total=st.st_size))
+            except (OSError, ValueError):
+                return self.send({}, 404)
         if u.path.startswith("/sha256/"):
             try:
                 path = safe(unquote(u.path[8:]))
                 st = path.stat()
                 if not path.is_file():
                     raise ValueError()
-                value = checksum(
-                    path, (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
-                )
+                value = checksum(path, blob_id(path.relative_to(ROOT).as_posix(), st))
                 return self.send(value.encode(), kind="text/plain")
             except (OSError, ValueError):
                 return self.send({}, 404)
@@ -3206,6 +3389,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(check_space(data["bytes"]))
                 except StorageError as e:
                     return self.send({"error": str(e)}, 507)
+            if self.path == "/api/origin":
+                if not isinstance(data, dict):
+                    raise ValueError("Invalid source details.")
+                return self.send(backfill_origin(data))
             if self.path == "/api/studio-civitai":
                 if length > 4096 or not isinstance(data, dict):
                     raise ValueError("Invalid Studio request.")
@@ -3224,7 +3411,9 @@ class Handler(BaseHTTPRequestHandler):
                 or data.get("vpn", "off") != "off"
                 or data.get("hfAccount")
             ):
-                raise ValueError("Use the Studio model route for VPN or account access.")
+                raise ValueError(
+                    "Use the Studio model route for VPN or account access."
+                )
             if self.path in ("/api/hub-preview", "/api/hub-import"):
                 route = hub_route(data)
                 if self.path == "/api/hub-preview":
@@ -3257,6 +3446,16 @@ class Handler(BaseHTTPRequestHandler):
                             if not isinstance(data[key], str):
                                 raise ValueError("Use a text value")
                             meta[key] = data[key]
+                    if "originUrl" in data:
+                        if (
+                            meta.get("repo")
+                            or meta.get("civitai")
+                            or meta.get("civiSource")
+                        ):
+                            raise ValueError(
+                                "This source is linked to the imported version."
+                            )
+                        meta.update(origin_fields(data))
                     meta.update(opts)
                     meta.update(changes)
                     save_meta(folder, meta)

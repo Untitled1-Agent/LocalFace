@@ -392,6 +392,133 @@ class Library(unittest.TestCase):
         self.assertEqual(server.catalog("example")[0]["title"], "Test")
         self.assertEqual(self.get("/api/import", header, edit)[0], 409)
 
+    def test_origin_backfill_requires_current_nas_file_and_never_replaces(self):
+        item = server.catalog("Sample")[0]
+        self.assertEqual(item["originUrl"], "")
+        link = "https://huggingface.co/example/weights"
+        data = dict(id=item["id"], oid=item["files"][0]["oid"], originUrl=link)
+        self.assertEqual(self.get("/api/origin", {}, data)[0], 403)
+        _, header, _ = self.browser("login", {"key": server.KEY})
+        cookie = header.split(";")[0]
+        self.assertEqual(self.browser("origin", dict(data, oid="bad"), cookie)[0], 400)
+        status, _, reply = self.browser("origin", data, cookie)
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(reply)["changed"])
+        self.assertEqual(server.read_card(self.model)["originUrl"], link)
+        data["originUrl"] = "https://github.com/example/releases"
+        status, _, reply = self.browser("origin", data, cookie)
+        self.assertEqual(status, 200)
+        self.assertFalse(json.loads(reply)["changed"])
+        self.assertEqual(server.catalog("example/weights")[0]["originUrl"], link)
+        self.assertEqual(self.browser("edit", data, cookie)[0], 200)
+        self.assertEqual(server.catalog("Sample")[0]["originUrl"], data["originUrl"])
+        for url in ("javascript:alert(1)", "https://test@huggingface.co/o/r"):
+            self.assertEqual(
+                self.browser("edit", dict(data, originUrl=url), cookie)[0], 400
+            )
+        server.save_meta(self.model, dict(originUrl="javascript:alert(1)"))
+        self.assertEqual(server.catalog("Sample")[0]["originUrl"], "")
+
+    def test_uploaded_origin_is_informational(self):
+        _, header, _ = self.browser("login", {"key": server.KEY})
+        cookie = header.split(";")[0]
+        manifest = dict(
+            id="Uploaded",
+            files=[dict(name="model.safetensors", size=3)],
+            originUrl="https://huggingface.co/owner/repo",
+            originRevision="1" * 40,
+        )
+
+        def upload():
+            header = json.dumps(manifest).encode()
+            body = f"{len(header):08d}".encode() + header + b"abc"
+            return self.browser("upload", body, cookie)[0]
+
+        manifest["originRevision"] = "not-a-commit"
+        self.assertEqual(upload(), 400)
+        manifest["originRevision"] = "1" * 40
+        self.assertEqual(upload(), 201)
+        item = server.catalog("Uploaded")[0]
+        self.assertEqual(item["originUrl"], manifest["originUrl"])
+        self.assertEqual(item["originRevision"], manifest["originRevision"])
+        self.assertFalse(item["repo"])
+        self.assertFalse(item["revision"])
+        self.assertEqual(
+            item["fileHashes"],
+            {"model.safetensors": server.hashlib.sha256(b"abc").hexdigest()},
+        )
+
+    def test_checksum_progress_tied_to_current_file(self):
+        path=self.model/"weights.gguf"
+        oid=server.blob_id("Sample/weights.gguf",path.stat())
+        with patch.dict(server.HASH_PROGRESS,{oid:6}):
+            endpoint="/hash-progress/Sample/weights.gguf"
+            code,body=self.get(endpoint)
+            self.assertEqual(code,200)
+            self.assertEqual(json.loads(body),{"done":6,"total":10})
+            path.write_bytes(b"changed")
+            self.assertEqual(json.loads(self.get(endpoint)[1]),{"done":0,"total":7})
+            self.assertEqual(self.get("/hash-progress/../secret")[0],404)
+
+    def test_hash_index_survives_restart_and_rejects_replaced_files(self):
+        path = self.model / "weights.gguf"
+        endpoint = "/sha256/Sample/weights.gguf"
+        digest = server.hashlib.sha256(path.read_bytes()).hexdigest()
+        self.assertEqual(server.catalog("Sample")[0]["fileHashes"], {})
+        self.assertEqual(self.get(endpoint), (200, digest.encode()))
+        server.checksum.cache_clear()
+        original_open = Path.open
+        reads = []
+
+        def observe(file, *args, **kwargs):
+            reads.append(file)
+            return original_open(file, *args, **kwargs)
+
+        with patch.object(Path, "open", observe):
+            self.assertEqual(self.get(endpoint), (200, digest.encode()))
+        self.assertNotIn(path, reads)
+        item = server.catalog("Sample")[0]
+        self.assertEqual(item["fileHashes"], {path.name: digest})
+        self.assertNotIn("sha256", item["files"][0])
+        self.assertEqual(self.get("/files/.localface-hashes")[0], 404)
+        index = server.ROOT / ".localface-hashes"
+        encoded = index.read_bytes()
+        index.write_bytes(encoded.replace(digest.encode(), b"0" * 64))
+        self.assertEqual(server.catalog("Sample")[0]["fileHashes"], {})
+        index.write_bytes(encoded)
+        stamp = path.stat().st_mtime_ns
+        path.unlink()
+        path.write_bytes(b"abcdefghij")
+        os.utime(path, ns=(stamp, stamp))
+        self.assertEqual(server.catalog("Sample")[0]["fileHashes"], {})
+        new_hash = server.hashlib.sha256(path.read_bytes()).hexdigest()
+        self.assertEqual(self.get(endpoint), (200, new_hash.encode()))
+
+    def test_download_direct_origin_and_checksum(self):
+        with patch.object(server, "upstream") as request:
+            response = request.return_value.__enter__.return_value
+            response.getheader.side_effect = lambda k, *args: {
+                "Content-Type": "application/octet-stream",
+                "Content-Length": "3",
+            }.get(k)
+            response.read.side_effect = [b"abc", b""]
+            self.assertTrue(server.LOCK.acquire(False))
+            server.download(
+                dict(
+                    id="Example",
+                    filename="file.bin",
+                    url="https://huggingface.co/acme/proj/resolve/main/file.bin?token=omit",
+                )
+            )
+        self.assertEqual(server.TASK["state"], "complete")
+        meta = server.read_card(server.ROOT / "Example")
+        self.assertEqual(meta["originUrl"], "https://huggingface.co/acme/proj")
+        self.assertNotIn("token", json.dumps(meta))
+        item = server.catalog("Example")[0]
+        self.assertEqual(
+            item["fileHashes"], {"file.bin": server.hashlib.sha256(b"abc").hexdigest()}
+        )
+
     def test_import_mismatch(self):
         with patch.object(server, "upstream") as request:
             response = request.return_value.__enter__.return_value
@@ -575,7 +702,7 @@ class Library(unittest.TestCase):
             self.assertEqual(
                 caps,
                 dict(zip(server.CIVI_SITES, [False, True]))
-                | dict(workflowFiles=True, generationData=True, uploadHashes=True,
+                | dict(workflowFiles=True, generationData=True, uploadHashes=True, originLinks=True,
                        freeBytes=123456, reserveBytes=server.RESERVE),
             )
             req = dict(site=server.CIVI_SITES[0], kind="version", id=23)
@@ -815,7 +942,7 @@ class Library(unittest.TestCase):
             self.assertEqual(
                 caps,
                 {site: True for site in server.CIVI_SITES}
-                | dict(workflowFiles=True, generationData=True, uploadHashes=True,
+                | dict(workflowFiles=True, generationData=True, uploadHashes=True, originLinks=True,
                        freeBytes=None, reserveBytes=server.RESERVE),
             )
             for site in server.CIVI_SITES:
@@ -1332,6 +1459,7 @@ class Library(unittest.TestCase):
         item = server.catalog("Detail-Brush")[0]
         self.assertEqual(item["kind"], "adapter")
         self.assertEqual(item["title"], "Detail Brush")
+        self.assertEqual(item["originUrl"], item["civiSource"])
         self.assertEqual(
             item["civiSource"], "https://civitai.red/models/7?modelVersionId=22"
         )
@@ -1470,6 +1598,7 @@ class Library(unittest.TestCase):
         with (folder / package["name"]).open("wb") as file:
             file.truncate(package["size"])
         runtime = server.catalog("ComfyUI")[0]
+        self.assertTrue(runtime["originUrl"].startswith("https://github.com/"))
         self.assertIn("video generation", runtime["tags"])
         self.assertEqual(runtime["outputs"], ["image", "video"])
         server.save_meta(
@@ -1520,6 +1649,7 @@ class Library(unittest.TestCase):
         self.assertEqual(result["license"], "MIT")
         self.assertEqual(result["openness"], "unknown")
         self.assertEqual(result["producer"], "Creator")
+        self.assertEqual(result["originUrl"], "https://huggingface.co/example/demo")
 
     def test_hub(self):
         server.save_meta(

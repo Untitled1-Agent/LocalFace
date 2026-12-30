@@ -51,6 +51,8 @@ LocalFace skips hidden paths, symlinks, and files ending in `.part`, `.tmp` or `
 
 ## Find and describe models
 
+Open the source link next to a model, LoRA or runtime to read its original description, release notes and license. On a phone, expand the entry first. For manually copied files, use **Edit details → Original source link** to supply a public Hugging Face, Civitai, GitHub or Abliterated Models link. Source links are visible to library readers. Never paste passwords or access tokens. An uploaded file’s source is a reference only. LocalFace tracks verified imports separately.
+
 Search across names, descriptions, filenames, repository IDs, linked folders and metadata. **Filters** shows the available values and counts for each group. Pick several options in a group to match any of them. Combine groups to narrow the results. For example, choose **Input → Image** and **Output → Text**. Counts reflect the search and other groups. Click an active chip to remove one filter or **Clear all** to start over.
 
 Expand an entry to see its capabilities and tags. Click a chip to filter the library. In **Edit details → Capabilities & tags**, select multiple inputs and outputs, enter the original producer and any separate quantizer, and add your own tags. Language, speech and selected public model cards have offline defaults. Confirm model capabilities against the actual files and runtime, especially for image and video inputs.
@@ -81,7 +83,7 @@ Run the command again to rotate a key. Append `com --remove`, `red --remove` or 
 
 If Civitai cannot return a usable preview, choose **Upload file instead** or open **Upload from device** directly. Add an optional Civitai link, choose the model type and add tags under **Capabilities & tags**. The resulting link is labeled **Unverified source**. Only the model, version and file IDs from the link are retained. User-supplied metadata cannot establish a file match.
 
-For matched files, the source link, creator, resource type, base model, version, file ID, digest, trigger words and available usage flags stay with the model through edits. Tags and triggers are searchable. LocalFace skips remote images and descriptions. A usage flag does not establish a license. Check the creator's current terms and the base model's license before reuse. Civitai adapters require a compatible base model. Checkpoints default to image generation unless a known video family is recognized. Review the type, inputs and runtime suggestions in Expert mode. LocalFace does not execute downloaded files.
+For matched files, the source link, creator, resource type, base model, version, file ID, digest, trigger words and available usage flags stay with the model through edits. Tags and triggers are searchable. LocalFace preserves available LoRA creator notes. Studio can cache selected example media in the library. A usage flag does not establish a license. Check the creator's current terms and the base model's license before reuse. Civitai adapters require a compatible base model. Checkpoints default to image generation unless a known video family is recognized. Review the type, inputs and runtime suggestions in Expert mode. LocalFace does not execute downloaded files.
 
 For API imports, send authenticated `POST /api/preview` with `{"civitai":"https://civitai.com/models/123"}`. Review `versions`, `civitai` and `files`. To change versions, preview the link again with `modelVersionId`. Send `POST /api/import` with a new folder `id`, the same `civitai` link, the preview's `revision` and one numeric `fileId` from `files[].id`. Track `/api/status` as for other imports. Use the local Hub ID when downloading these models from the NAS.
 
@@ -199,12 +201,15 @@ Use the URL returned in each file's `url` field, prefixed with the server addres
 | GET /api/packages | Optional Apple silicon presets |
 | GET /api/guide?id=ID&runtime=RUNTIME&draft=1 | Local setup steps for the selected linked folders |
 | GET /restore.sh?id=ID&runtime=RUNTIME&draft=1 | Download a transfer script. Omit runtime or draft to skip them |
-| GET /sha256/ID/FILE | SHA-256 digest of one stored file |
+| GET /sha256/ID/FILE | SHA-256 digest of one stored file. The first request for a manually copied file may require reading the entire file |
+| POST /api/origin | Admin only. Supply a folder `id`, a current file `oid` and an `originUrl` to fill a missing source. Existing links remain unchanged. An optional `originRevision` records a Hugging Face commit |
 | GET /api/status | Inspect current or last import |
 | POST /api/civitai | Admin only. Send `{}` for `com` and `red` configuration booleans. Keys are managed in the console only |
 | POST /api/preview | Send repo to list available files and revision |
 | POST /api/import | Send id, repo, revision and files (array of paths), or id, url, filename and optional sha256 |
 | POST /api/edit | Send id and the fields to change |
+
+Model records expose the public `originUrl` when known and `fileHashes` keyed by filename. LocalFace computes digests while importing or uploading. The server keeps a signed cache in the library root at `.localface-hashes`. Changing a file, replacing it, or rotating the admin key invalidates the corresponding cached hashes. Missing hashes can be recalculated via the SHA-256 endpoint.
 
 Metadata fields on model records are optional on import and edit. Omitted values remain unchanged. Clear text with `""`, lists with `[]`, and openness with `unknown`. The read-only `savedFields` list distinguishes stored metadata from defaults.
 

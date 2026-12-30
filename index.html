@@ -1980,6 +1980,14 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
                 for="desc"
                 >Description</label
               ><textarea rows="3" id="desc"></textarea>
+              <label for="originUrl">Original source link</label>
+              <input
+                id="originUrl"
+                type="url"
+                placeholder="https://…"
+                aria-describedby="originHint"
+              />
+              <small id="originHint"></small>
             </div>
             <label for="kind">Library type</label
             ><select id="kind"></select>
@@ -2777,11 +2785,15 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
         base: c.baseModel || "",
         creator: c.creator || m.producer || m.repo?.split("/")[0] || "",
         source:
-          m.civitai || m.civiSource
+          m.civitai ||
+          m.civiSource ||
+          /^https:\/\/civitai\.(com|red)\//.test(m.originUrl)
             ? "Civitai"
-            : m.repo
+            : m.repo || m.originUrl?.startsWith("https://huggingface.co/")
               ? "Hugging Face"
-              : "Local / other",
+              : m.originUrl?.startsWith("https://github.com/")
+                ? "GitHub"
+                : "Local / other",
         storage:
           size < 1
             ? "Under 1 GiB"
@@ -2807,6 +2819,8 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
           kind === "adapter" ? "LoRAs adapters" : "",
           ...m.runtimes,
           m.civiSource,
+          m.originUrl,
+          m.originRevision,
           ...Object.values(c),
           m.draft,
           entry.creator,
@@ -3819,8 +3833,20 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
           if (matched) label.append(el("small", matched.name, "folderName"));
         }
         const origin = el("div", "", "origin");
+        function sourceLink(text) {
+          const link = el("a", text + " ↗");
+          link.href = m.originUrl;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.title = m.originUrl;
+          link.setAttribute("aria-label", "Open original source for " + name);
+          return link;
+        }
+        const hasOrigin = m.originUrl?.startsWith("https://");
         origin.append(
-          el("span", source),
+          hasOrigin
+            ? sourceLink(source === "Local / other" ? "Source" : source)
+            : el("span", source),
           el("small", latest ? dates.format(new Date(latest * 1000)) : ""),
         );
         const size = el("div", "", "diskSize");
@@ -3851,11 +3877,20 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
               "span",
               (m.description ? m.description + " · " : "") +
                 m.id +
-                (m.revision ? " · " + m.revision.slice(0, 10) : ""),
+                (m.revision || m.originRevision
+                  ? " · " + (m.revision || m.originRevision).slice(0, 10)
+                  : ""),
               "grow muted",
             ),
             edit,
           );
+          if (!m.civitai && !m.civiSource)
+            info.insertBefore(
+              hasOrigin
+                ? sourceLink("Original source")
+                : el("small", "Source unknown · Add a link in Edit details"),
+              edit,
+            );
           if (m.hub) {
             const connect = el("button", "Connect app");
             connect.onclick = () => hubConnect(m);
@@ -4129,6 +4164,11 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
       $("submit").textContent = m ? "Save changes" : "Download to NAS";
       $("title").value = m?.title || "";
       $("desc").value = m?.description || "";
+      $("originUrl").value = m?.originUrl || "";
+      $("originUrl").readOnly = !!(m?.repo || m?.civitai || m?.civiSource);
+      $("originHint").textContent = $("originUrl").readOnly
+        ? "Linked to the original imported version."
+        : "Optional public HTTPS page for descriptions and metadata. Leave out tokens and passwords.";
       $("modal").showModal();
       if (quick()) $("repo").focus();
     }
@@ -4852,6 +4892,10 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
             ...options(),
             title: val("title"),
             description: val("desc"),
+            ...(!$("originUrl").readOnly &&
+            val("originUrl") !== (editing.originUrl || "")
+              ? { originUrl: val("originUrl") }
+              : {}),
           });
         else {
           let data = { id: val("folder"), ...options() };

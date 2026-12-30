@@ -53,3 +53,20 @@ assert.equal(
   libraryEntry({ ...row, id: "LoRA-example", kind: "runtime" }).kind,
   "runtime",
 );
+const linked = {
+  ...row,
+  repo: "",
+  originUrl: "https://github.com/acme/project/releases/tag/v1",
+};
+assert.equal(libraryEntry(linked).source, "GitHub");
+assert(searchable(linked, searchTerms("acme/project")));
+assert.equal(
+  libraryEntry({ ...linked, originUrl: "https://huggingface.co/acme/project" })
+    .source,
+  "Hugging Face",
+);
+assert.equal(
+  libraryEntry({ ...linked, originUrl: "https://civitai.red/models/123" })
+    .source,
+  "Civitai",
+);
