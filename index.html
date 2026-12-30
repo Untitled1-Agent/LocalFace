@@ -4292,12 +4292,39 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
         );
       const restore = el(
         "button",
-        isEngine(m) ? "Save runtime" : "Save offline",
+        isEngine(m) ? "Save runtime" : "Get offline copy instructions",
         "primary",
       );
       restore.onclick = () => openKit(m);
       row.append(restore);
       container.append(row);
+    }
+    function deleteRow(m) {
+      const row = el("div", "", "file"),
+        message = el("small", "", "grow"),
+        button = el("button", "Delete from NAS");
+      message.setAttribute("role", "status");
+      button.style.color = "#b42318";
+      button.onclick = async function remove() {
+        if (!signed) return manage(remove, "Sign in to delete a model from the NAS.");
+        const name = m.title && m.title !== m.id ? m.title + " (" + m.id + ")" : m.id;
+        if (!confirm(
+          "Permanently delete “" + name + "” (" + bytes(m.size) + ") from the NAS?\n\n" +
+          "This removes the entire model folder for everyone. Copies on your Mac are unaffected. This cannot be undone.",
+        )) return;
+        button.disabled = true;
+        message.textContent = "Deleting from NAS…";
+        try {
+          await api("delete", { id: m.id, deleteToken: m.deleteToken });
+          message.textContent = "Deleted from NAS.";
+          await refresh();
+        } catch (error) {
+          message.textContent = error.message;
+          button.disabled = false;
+        }
+      };
+      row.append(message, button);
+      return row;
     }
     let request = 0;
     function openKit(m) {
@@ -4753,6 +4780,7 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
             }
             d.append(row);
           }
+          if (m.deleteToken) d.append(deleteRow(m));
         }
         d.ontoggle = () => {
           if (d.open) expand();

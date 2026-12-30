@@ -54,6 +54,53 @@ class Library(unittest.TestCase):
         finally:
             with_connection.close()
 
+    def deletion(self):
+        item = next(m for m in server.catalog("") if m["id"] == "Sample")
+        return {"id": item["id"], "deleteToken": item["deleteToken"]}
+
+    def test_delete_model(self):
+        other = server.ROOT / "Other"
+        other.mkdir()
+        (other / "keep").write_text("keep")
+        (self.model / ".localface.json").write_text('{"title":"Test"}')
+        (self.model / "nested").mkdir()
+        (self.model / "nested" / "config").write_text("{}")
+        data = self.deletion()
+        headers = {"X-Admin-Key": server.KEY}
+        self.assertEqual(self.get("/api/delete", {}, data)[0], 403)
+        for name in ("..", "Sample/nested", "../Other"):
+            self.assertEqual(self.get("/api/delete", headers, dict(data, id=name))[0], 400)
+        with server.reading("Sample"):
+            self.assertEqual(self.get("/api/delete", headers, data)[0], 409)
+        with server.LOCK:
+            self.assertEqual(self.get("/api/delete", headers, data)[0], 409)
+        self.assertEqual(self.get("/api/delete", headers, data)[0], 200)
+        self.assertFalse(self.model.exists())
+        self.assertEqual((other / "keep").read_text(), "keep")
+        self.assertEqual(self.get("/api/delete", headers, data)[0], 409)
+
+    def test_delete_conflicts(self):
+        data = self.deletion()
+        weights = self.model / "weights.gguf"
+        weights.write_text("changed")
+        with self.assertRaises(server.DeleteConflict):
+            server.delete_model(data)
+        for name in (".hidden", "unfinished.part", "link"):
+            extra = self.model / name
+            if name == "link":
+                extra.symlink_to(weights)
+            else:
+                extra.touch()
+            with self.assertRaises(server.DeleteConflict):
+                server.delete_model(self.deletion())
+            extra.unlink()
+        other = server.ROOT / "Other"
+        other.mkdir()
+        (other / ".localface.json").write_text('{"draft":"Sample"}')
+        with self.assertRaises(server.DeleteConflict):
+            server.delete_model(self.deletion())
+        self.assertEqual(weights.read_text(), "changed")
+
     def test_scoped_model_routes(self):
         import io
         import hashlib

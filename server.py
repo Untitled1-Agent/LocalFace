@@ -24,7 +24,7 @@ import stat
 import threading
 import time
 from collections import Counter
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -696,6 +696,14 @@ def backfill_origin(data):
         return dict(ok=True, changed=True, **fields)
 
 
+def deletion_token(folder, files):
+    try:
+        card = blob_id(".localface.json", (folder / ".localface.json").lstat())
+    except FileNotFoundError:
+        card = None
+    return hub_token(blob_id(folder.name, folder.lstat()), card, [f["oid"] for f in files])
+
+
 def catalog(query, filters=None):
     groups = []
     hashes = hash_index()
@@ -787,6 +795,11 @@ def catalog(query, filters=None):
                 except ValueError:
                     pass
         if files:
+            if item["kind"] != "runtime":
+                try:
+                    item["deleteToken"] = deletion_token(folder, files)
+                except OSError:
+                    pass  # The share changed during the scan.
             groups.append(item)
     add_hub_ids(groups)
     return [
@@ -864,8 +877,25 @@ HASH_PROGRESS = {}
 HASH_READERS = [threading.Lock() for _ in range(64)]
 
 
+READ_LOCK = threading.Lock()
+READING = Counter()
+
+
+@contextmanager
+def reading(name):
+    with READ_LOCK:
+        READING[name] += 1
+    try:
+        yield
+    finally:
+        with READ_LOCK:
+            READING.subtract([name])
+            if not READING[name]:
+                del READING[name]
+
+
 def checksum(path, signature):
-    with HASH_READERS[hash(signature) % len(HASH_READERS)]:
+    with reading(path.relative_to(ROOT).parts[0]), HASH_READERS[hash(signature) % len(HASH_READERS)]:
         return _verified_checksum(path, signature)
 
 
@@ -2190,6 +2220,100 @@ def references():
     }
 
 
+class DeleteConflict(ValueError):
+    pass
+
+
+CHANGED = "The NAS folder changed. Refresh and review its files before deleting."
+UNEXPECTED = "Check the folder on the NAS for hidden, linked or unexpected entries."
+
+
+def checked_tree(fd, tree, device, *, remove=False):
+    """Only descend through pinned directories and unlink the reviewed file identities."""
+    if set(os.listdir(fd)) != set(tree):
+        raise DeleteConflict(UNEXPECTED)
+    for name, entry in tree.items():
+        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if st.st_dev != device:
+            raise DeleteConflict(UNEXPECTED)
+        if isinstance(entry, dict):
+            child = os.open(name, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            try:
+                checked_tree(child, entry, device, remove=remove)
+            finally:
+                os.close(child)
+            if remove:
+                os.rmdir(name, dir_fd=fd)
+        else:
+            relative, oid = entry
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                raise DeleteConflict(UNEXPECTED)
+            if blob_id(relative, st) != oid:
+                raise DeleteConflict(CHANGED)
+            if remove:
+                os.unlink(name, dir_fd=fd)
+
+
+def delete_model(data):
+    if not isinstance(data, dict) or set(data) != {"id", "deleteToken"}:
+        raise ValueError("Confirm one NAS model folder.")
+    name, token = data["id"], data["deleteToken"]
+    if not isinstance(name, str) or "/" in name or not isinstance(token, str) or not token:
+        raise ValueError("Confirm one NAS model folder.")
+    folder = safe(name)
+    if not LOCK.acquire(False):
+        raise DeleteConflict("Wait for the current transfer or update to finish.")
+    try:
+        with EDIT_LOCK, READ_LOCK:
+            if READING[name]:
+                raise DeleteConflict("Wait for this model’s download or verification to finish.")
+            models = catalog("")
+            model = next((m for m in models if m["id"] == name), None)
+            if not model or model.get("deleteToken") != token:
+                raise DeleteConflict(CHANGED)
+            if name in references() or any(
+                name in m["runtimes"] or m["draft"] == name for m in models
+            ):
+                raise DeleteConflict("Unlink this folder from other models first.")
+            tree = {}
+            for file in model["files"]:
+                node = tree
+                *parts, leaf = file["name"].split("/")
+                for part in parts:
+                    node = node.setdefault(part, {})
+                node[leaf] = (name + "/" + file["name"], file["oid"])
+            card = folder / ".localface.json"
+            if card.exists():
+                tree[card.name] = (card.name, blob_id(card.name, card.lstat()))
+            if deletion_token(folder, model["files"]) != token:
+                raise DeleteConflict(CHANGED)
+            fd = os.open(folder, os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                original = os.fstat(fd)
+                if original.st_dev != ROOT.stat().st_dev:
+                    raise DeleteConflict(UNEXPECTED)
+                checked_tree(fd, tree, original.st_dev)
+                # Isolate from new clients and validate again before the first unlink.
+                stage = ROOT / (".localface-delete-" + secrets.token_hex(12))
+                folder.rename(stage)
+                try:
+                    if not os.path.samestat(original, stage.lstat()):
+                        raise DeleteConflict(CHANGED)
+                    checked_tree(fd, tree, original.st_dev)
+                    checked_tree(fd, tree, original.st_dev, remove=True)
+                    stage.rmdir()
+                finally:
+                    if os.path.lexists(stage) and not os.path.lexists(folder):
+                        stage.rename(folder)
+            finally:
+                os.close(fd)
+            return {"deleted": name}
+    except OSError:
+        raise DeleteConflict("Deletion interrupted. Check NAS files and permissions before retrying.")
+    finally:
+        LOCK.release()
+
+
 def retire(name, record):
     # Move the folder out of the public namespace before hashing. Never
     # recursively delete an SMB folder or remove an unexpected entry.
@@ -2543,7 +2667,7 @@ def recipe(model, runtime, draft):
         return "\n".join(
             lines
             + [
-                "Runtime only. Open a linked model in LocalFace and choose Save offline for its setup instructions."
+                "Runtime only. Open a linked model in LocalFace and choose Get offline copy instructions for its setup instructions."
             ]
         )
     if not runtime:
@@ -3503,6 +3627,10 @@ class Handler(BaseHTTPRequestHandler):
         return self.hub_error("EntryNotFound", sha)
 
     def send_file(self, relative, sha=None, oid=None):
+        with reading(relative.split("/", 1)[0]):
+            return self.stream_file(relative, sha, oid)
+
+    def stream_file(self, relative, sha, oid):
         try:
             path = safe(relative)
             if not path.is_file():
@@ -3661,6 +3789,12 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/runtime-devices",
             ):
                 return self.send(device_action(self.path[5:], data))
+            if self.path == "/api/delete":
+                try:
+                    result = delete_model(data)
+                except DeleteConflict as exc:
+                    return self.send({"error": str(exc)}, 409)
+                return self.send(result)
             if self.path == "/api/updates":
                 if (
                     isinstance(data, dict)

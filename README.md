@@ -53,6 +53,8 @@ LocalFace skips hidden paths, symlinks, and files ending in `.part`, `.tmp` or `
 
 Open the source link next to a model, LoRA or runtime to read its original description, release notes and license. On a phone, expand the entry first. For manually copied files, use **Edit details → Original source link** to supply a public Hugging Face, Civitai, GitHub or Abliterated Models link. Source links are visible to library readers. Never paste passwords or access tokens. An uploaded file’s source is a reference only. LocalFace tracks verified imports separately.
 
+To permanently remove a shared model, expand it and choose **Delete from NAS** below the files. Sign in as an administrator and confirm the folder and size. This removes the NAS folder for everyone. Mac copies and separate runtime folders stay in place. Finish transfers and unlink any models that use this folder first.
+
 Search across names, descriptions, filenames, repository IDs, linked folders and metadata. **Filters** shows the available values and counts for each group. Pick several options in a group to match any of them. Combine groups to narrow the results. For example, choose **Input → Image** and **Output → Text**. Counts reflect the search and other groups. Click an active chip to remove one filter or **Clear all** to start over.
 
 Expand an entry to see its capabilities and tags. Click a chip to filter the library. In **Edit details → Capabilities & tags**, select multiple inputs and outputs, enter the original producer and any separate quantizer, and add your own tags. Language, speech and selected public model cards have offline defaults. Confirm model capabilities against the actual files and runtime, especially for image and video inputs.
@@ -123,7 +125,7 @@ The signed `.localface-retention` file stores download provenance, preferences, 
 3. For speech, choose **Models → Add model → Direct link or package** and select Whisper Turbo for speech to text or a Piper voice for text to speech. Store the sherpa-onnx runtime once for both. SMB folders starting with `STT-` and `TTS-` also appear in the corresponding filters.
 4. Before disconnecting, verify every required file is present. For GGUF, include all numbered shards and, for vision, the matching projector. For Splash, add its DFlash2 folder, including config, indexes and all weights. For MLX, include configuration and tokenizer files. Check each release's OS and memory requirements and test on the target machine.
 
-On a Mac already set up and connected to the NAS, open LocalFace. Expand one model, choose **Save offline**, select a runtime and review the included folders. Download the restore script. Inspect it, then use Terminal to run it with the actual filename.
+On a Mac already set up and connected to the NAS, open LocalFace. Expand one model, choose **Get offline copy instructions**, select a runtime and review the included folders. Download the restore script. Inspect it, then use Terminal to run it with the actual filename.
 
 ```bash
 bash ~/Downloads/LocalFace.sh
