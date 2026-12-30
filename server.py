@@ -1043,7 +1043,7 @@ def creator_notes(value):
 
 
 GUIDE_MEDIA = re.compile(
-    r"https://(?:image|images|video|media|cdn)\.civitai\.(?:com|red)/[a-zA-Z0-9_.,=/%+-]{1,2048}"
+    r"https://(?:image|images|video|media|cdn|b2|blobs-b2)\.civitai\.(?:com|red)/[a-zA-Z0-9_.,=/%+-]{1,2048}"
 )
 
 
@@ -2919,6 +2919,50 @@ def studio_workflow(site, version, file, sha):
     return body
 
 
+def lora_note(data):
+    """Private library annotations survive creator refreshes and model reinstallation."""
+    if not isinstance(data, dict):
+        raise ValueError("Invalid note.")
+    key = data.get("key")
+    if not isinstance(key, str) or not re.fullmatch(
+        r"version:[1-9][0-9]{0,14}|file:[^\x00-\x1f]{1,2400}", key
+    ):
+        raise ValueError("Choose a LoRA first.")
+    root = ROOT / ".localface-notes"
+    path = root / (hashlib.sha256(key.encode()).hexdigest() + ".json")
+    with EDIT_LOCK:
+        if root.is_symlink() or path.is_symlink():
+            raise ValueError("Check the notes folder.")
+        current = {"text": "", "revision": ""}
+        if path.exists():
+            if not path.is_file() or path.stat().st_size > 100000:
+                raise ValueError("Check the saved note.")
+            raw = json.loads(path.read_text())
+            if (
+                not isinstance(raw, dict)
+                or not isinstance(raw.get("text"), str)
+                or not isinstance(raw.get("revision"), str)
+            ):
+                raise ValueError("Invalid note on disk.")
+            current = {"text": raw["text"], "revision": raw["revision"]}
+        if "text" not in data:
+            return current
+        if data.get("revision") != current["revision"]:
+            return dict(current, conflict=True)
+        text = data["text"]
+        if not isinstance(text, str) or len(text) > 12000 or "\x00" in text:
+            raise ValueError("Use up to 12,000 characters.")
+        updated = dict(text=text, revision=secrets.token_hex(16))
+        root.mkdir(exist_ok=True, mode=0o700)
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            stage = Path(tmp) / "note"
+            with stage.open("x", encoding="utf-8") as f:
+                json.dump(updated, f, ensure_ascii=False)
+            stage.chmod(0o600)
+            stage.replace(path)
+        return updated
+
+
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
@@ -3592,6 +3636,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(check_space(data["bytes"]))
                 except StorageError as e:
                     return self.send({"error": str(e)}, 507)
+            if self.path == "/api/lora-note":
+                return self.send(lora_note(data), headers={"Cache-Control": "no-store"})
             if self.path == "/api/origin":
                 if not isinstance(data, dict):
                     raise ValueError("Invalid source details.")

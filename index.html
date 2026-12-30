@@ -1664,25 +1664,38 @@
     dialog.loZoom {
       padding: 0;
       border: none;
+      border-radius: 0;
+      box-shadow: none;
       background: transparent;
+      width: 96vw;
       max-width: 96vw;
-      max-height: 96vh;
+      height: 96vh;
+      height: 96dvh;
+      max-height: 96dvh;
+      overflow: hidden;
       cursor: zoom-out;
+    }
+    dialog.loZoom[open] {
+      display: grid;
+      grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+      gap: 8px;
     }
     .loZoom::backdrop,
     #loraDetails::backdrop {
       background: #0b211cb8;
     }
     .loZoom img {
-      display: block;
-      max-height: 93vh;
-      max-width: 94vw;
+      grid-row: 2;
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
       object-fit: contain;
     }
     .loZoom button {
-      position: absolute;
-      right: 12px;
-      top: 12px;
+      grid-row: 1;
+      justify-self: end;
+      margin: 4px;
     }
     @media (max-width: 760px) {
       .loMain {
@@ -1705,6 +1718,59 @@
       .loNav {
         gap: 6px;
       }
+    }
+    .loEditor {
+      padding: 16px;
+      border: 1px solid #d5e4dc;
+      border-radius: 14px;
+      background: #f8fbf9;
+    }
+    #loraContent .loEditor label {
+      display: block;
+      color: #193d32;
+      font-weight: 650;
+      font-size: 16px;
+      margin: 0 0 8px;
+    }
+    #loraContent .loEditor textarea {
+      display: block;
+      box-sizing: border-box;
+      resize: vertical;
+      min-height: 84px;
+      width: 100%;
+      margin: 0;
+      padding: 10px 12px;
+      font: inherit;
+      line-height: 1.55;
+      border: 1px solid #b9d1c6;
+      border-radius: 9px;
+      background: white;
+      color: #193d32;
+    }
+    .loActions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+    }
+    .loActions small {
+      margin-right: auto !important;
+    }
+    .loOther {
+      white-space: pre-wrap;
+      max-height: 180px;
+      overflow: auto;
+      background: white;
+      padding: 10px;
+    }
+    .loActions button:last-child {
+      background: #125d47;
+      color: white;
+      border: 0;
+    }
+    .loActions button:disabled {
+      opacity: 0.55;
     }
   </style>
   <header>
@@ -3265,6 +3331,132 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
       $("filters").setAttribute("aria-expanded", !$("facets").hidden);
     };
     // Creator markup is data. Only construct known formatting nodes, never attributes.
+    const noteDrafts = new Map();
+    function libraryNote(resource, send) {
+      const key = /^[1-9]\d{0,14}$/.test(resource.versionId)
+        ? "version:" + resource.versionId
+        : resource.libraryItem && resource.filename
+          ? "file:" + resource.libraryItem + "/" + resource.filename
+          : "";
+      if (!key) return null;
+      const section = el("section", "", "loEditor"),
+        heading = el("label", "Library notes"),
+        field = el("textarea", ""),
+        bar = el("div", "", "loActions"),
+        status = el("small", "Loading notes from NAS…"),
+        save = el("button", "Save notes"),
+        other = el("pre", "", "loOther"),
+        reload = el("button", "Retry");
+      field.id = "loNoteText";
+      heading.htmlFor = field.id;
+      field.rows = 3;
+      field.maxLength = 12000;
+      field.disabled = true;
+      field.placeholder =
+        "What worked? Try strength, trigger words or prompt ideas.";
+      status.setAttribute("role", "status");
+      save.type = reload.type = "button";
+      save.disabled = true;
+      other.hidden = reload.hidden = true;
+      section.append(heading, field, other, bar);
+      bar.append(status, reload, save);
+      let current,
+        conflict = false;
+      const message = "Shared with signed-in users on this NAS";
+      function change() {
+        const dirty = current.text !== field.value;
+        if (dirty)
+          noteDrafts.set(key, { text: field.value, revision: current.revision });
+        else noteDrafts.delete(key);
+        save.disabled = !dirty;
+        status.textContent = dirty ? "Unsaved changes" : message;
+        if (!dirty) reset();
+      }
+      function reset() {
+        conflict = false;
+        other.hidden = reload.hidden = true;
+        save.textContent = "Save notes";
+      }
+      function compare() {
+        conflict = true;
+        other.textContent = "Current NAS notes\n" + (current.text || "(empty)");
+        other.hidden = false;
+        save.textContent = "Replace NAS notes";
+        reload.textContent = "Use NAS notes";
+        reload.hidden = false;
+        status.textContent =
+          "These notes changed elsewhere. Review both versions before saving.";
+      }
+      async function load() {
+        reload.hidden = true;
+        try {
+          current = await send({ key });
+          if (
+            typeof current.text !== "string" ||
+            typeof current.revision !== "string"
+          )
+            throw Error();
+          const draft = noteDrafts.get(key);
+          field.value = draft?.text ?? current.text;
+          field.disabled = false;
+          change();
+          if (
+            draft &&
+            draft.revision !== current.revision &&
+            field.value !== current.text
+          ) {
+            noteDrafts.set(key, draft);
+            compare();
+          }
+        } catch {
+          status.textContent =
+            "Notes unavailable. Check your LocalFace connection and NAS update.";
+          reload.hidden = false;
+        }
+      }
+      field.oninput = () => {
+        if (!conflict) change();
+        else noteDrafts.set(key, { text: field.value, revision: null });
+      };
+      reload.onclick = () => {
+        if (!conflict) return load();
+        field.value = current.text;
+        reset();
+        change();
+      };
+      save.onclick = async () => {
+        field.disabled = save.disabled = reload.disabled = true;
+        status.textContent = "Saving to NAS…";
+        try {
+          const answer = await send({
+            key,
+            text: field.value,
+            revision: current.revision,
+          });
+          if (
+            typeof answer.revision !== "string" ||
+            typeof answer.text !== "string"
+          )
+            throw Error();
+          current = answer;
+          if (answer.conflict) {
+            compare();
+            save.disabled = false;
+            return;
+          }
+          if (noteDrafts.get(key)?.text === field.value) noteDrafts.delete(key);
+          reset();
+          status.textContent = "Saved on NAS";
+        } catch {
+          save.disabled = false;
+          status.textContent = "Not saved. Your draft is still here. Try again.";
+        } finally {
+          field.disabled = reload.disabled = false;
+        }
+      };
+      load();
+      return section;
+    }
     function creatorBody(markup, fallback) {
       const box = el("div", "", "loCopy"),
         stack = [box];
@@ -3388,7 +3580,7 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
         b.onclick = refresh;
         footer.append(b);
       }
-      content.replaceChildren(meta, main, notes, footer);
+      content.replaceChildren(meta, main, ...(data.editor ? [data.editor] : []), notes, footer);
       const examples = data.examples || [];
       let page = 0,
         controller,
@@ -3519,12 +3711,14 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
       const dialog = $("loraDetails"),
         seq = ++loraRequest,
         req = { site: meta.site, id: meta.versionId };
+      const editor = libraryNote(meta, (note) => api("lora-note", note));
       function display(info = {}, status = "", loading = false) {
         loraPage(
           dialog,
           $("loraTitle"),
           $("loraContent"),
           {
+            editor,
             name: info.model?.name || meta.name,
             creator: info.creator || meta.creator,
             version: info.version || meta.version,
@@ -3558,8 +3752,13 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
             if (!res.ok) throw Error();
             return res.blob();
           },
-          loading ? null : () => openLoRA(meta, true),
+          loading || !meta.versionId ? null : () => openLoRA(meta, true),
         );
+      }
+      if (!meta.versionId) {
+        display();
+        dialog.scrollTop = 0;
+        return;
       }
       display({}, "Opening creator details…", true);
       dialog.scrollTop = 0;
@@ -4490,6 +4689,14 @@ curl -fsSL https://raw.githubusercontent.com/Untitled1-Agent/LocalFace/main/inst
               }
             };
             row.append(a, el("small", bytes(f.size)), copy);
+            if (kind === "adapter" && !m.civitai) {
+              const notes = el("button", "Library notes");
+              notes.onclick = () => openLoRA({
+                name, libraryItem: m.id, filename: f.name, url: m.originUrl,
+                description: m.description, baseModel: base,
+              });
+              row.append(notes);
+            }
             d.append(row);
           }
         }

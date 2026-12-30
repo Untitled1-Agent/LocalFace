@@ -892,6 +892,64 @@ class Library(unittest.TestCase):
                 )
             self.assertEqual(fetch.call_count, 2)
 
+    def test_lora_notes_are_private_versioned_and_independent(self):
+        headers = {"X-Admin-Key": server.KEY}
+        url = "/api/lora-note"
+        note = dict(key="version:25", revision="", text="ink 0.6\n光 <b>test</b>")
+        self.assertEqual(self.get(url, data=note)[0], 403)
+        saved = json.loads(self.get(url, headers, note)[1])
+        self.assertTrue(saved["revision"])
+        self.assertEqual(
+            json.loads(self.get(url, headers, dict(key=note["key"]))[1]), saved
+        )
+        self.assertTrue(
+            json.loads(self.get(url, headers, dict(note, text="stale"))[1])["conflict"]
+        )
+        self.assertNotIn("ink 0.6", json.dumps(server.catalog("")))
+        self.assertEqual(server.lora_note(dict(key="version:26"))["text"], "")
+        self.assertEqual(
+            server.lora_note(dict(key="file:Folder/test.safetensors"))["text"], ""
+        )
+        self.assertEqual(
+            server.lora_note(dict(note, revision=saved["revision"], text=""))["text"],
+            "",
+        )
+        self.assertEqual(
+            self.get(
+                url, headers, dict(key="file:test", revision="", text="x" * 12001)
+            )[0],
+            400,
+        )
+
+    def test_example_cdn_redirect(self):
+        from unittest.mock import Mock
+
+        redirect = Mock(status=301)
+        redirect.getheader.return_value = "https://blobs-b2.civitai.com/media/video.mp4"
+        ready = Mock(status=200)
+        with (
+            patch.object(
+                server.socket,
+                "getaddrinfo",
+                return_value=[(0, 0, 0, 0, ("1.1.1.1", 443))],
+            ),
+            patch.object(server.http.client, "HTTPSConnection") as conn,
+        ):
+            conn.return_value.getresponse.side_effect = [redirect, ready]
+            self.assertIs(
+                server.upstream(
+                    "https://image.civitai.com/video.mp4", guide_media=True
+                ),
+                ready,
+            )
+            self.assertEqual(conn.call_args.args[0], "blobs-b2.civitai.com")
+            for call in conn.return_value.request.call_args_list:
+                self.assertNotIn("Authorization", call.kwargs["headers"])
+            with self.assertRaises(ValueError):
+                server.upstream(
+                    "https://blobs-b2.civitai.com.invalid/a", guide_media=True
+                )
+
     def test_guide_example_cache(self):
         from io import BytesIO
 
