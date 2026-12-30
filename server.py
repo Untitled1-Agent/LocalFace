@@ -3423,9 +3423,9 @@ class Handler(BaseHTTPRequestHandler):
                 if (
                     not data.get("repo")
                     or "civitai" in data
-                    or data.get("terms") is not True
+                    or (data.get("confirm") is not True and data.get("terms") is not True)
                 ):
-                    raise ValueError("Review the repository terms before importing.")
+                    raise ValueError("Confirm the selected repository and files before importing.")
                 data["hubRoute"] = True
                 self.path = "/api/import"
             if self.path == "/api/preview":

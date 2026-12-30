@@ -111,7 +111,7 @@ class Library(unittest.TestCase):
                 kind="language",
                 files=["test.gguf"],
                 revision="a" * 40,
-                terms=True,
+                confirm=True,
             )
             self.assertEqual(self.get("/api/hub-import", headers, job)[0], 202)
             for _ in range(100):
