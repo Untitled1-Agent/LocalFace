@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dashboard · LocalFace</title>
+    <link rel="icon" href="/icon.png" />
+    <link rel="stylesheet" href="/dashboard.css" />
+    <script defer src="/dashboard.js"></script>
+  </head>
+  <body>
+    <header>
+      <nav>
+        <a href="/" class="logo"
+          ><img src="/icon.png" alt="" width="34" height="34" />LocalFace</a
+        >
+        <span class="crumb">Dashboard</span>
+        <a id="back" class="action" href="/">Open LocalFace ↗</a>
+      </nav>
+    </header>
+    <main>
+      <div class="intro">
+        <div>
+          <h1>Overview</h1>
+          <p id="status" role="status">Reading your library…</p>
+        </div>
+        <div class="controls">
+          <div id="locations" class="seg" hidden>
+            <button data-loc="mac" aria-pressed="true">This Mac</button
+            ><button data-loc="nas" aria-pressed="false">NAS</button>
+          </div>
+          <button
+            id="reload"
+            title="Refresh dashboard"
+            aria-label="Refresh dashboard"
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path
+                d="M20 5v6h-6M4 19v-6h6M5 9a7.5 7.5 0 0 1 14.8 1M19 15A7.5 7.5 0 0 1 4.2 14"
+              />
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div id="error" role="alert" hidden></div>
+      <div id="panels" hidden>
+        <div class="grid">
+          <section class="hero">
+            <svg
+              id="terrain"
+              viewBox="0 0 760 310"
+              preserveAspectRatio="xMaxYMid slice"
+              aria-hidden="true"
+            ></svg>
+            <div class="eyebrow">
+              <span id="drive"></span><span id="pressure"></span>
+            </div>
+            <div class="free"><strong id="free"></strong> available</div>
+            <p id="used"></p>
+            <svg id="meter" width="100%" height="10" aria-hidden="true"></svg>
+            <div class="breakdown" id="breakdown"></div>
+          </section>
+          <section class="mix">
+            <h2>Library mix</h2>
+            <div class="radial">
+              <div class="circle">
+                <svg id="ring" viewBox="0 0 140 140" aria-hidden="true"></svg>
+                <div><strong id="entries"></strong><small>items</small></div>
+              </div>
+              <div id="legend"></div>
+            </div>
+          </section>
+          <section class="activity">
+            <div class="line">
+              <h2 id="activityTitle"></h2>
+              <div class="seg" id="periods">
+                <button data-days="7" aria-pressed="true">7D</button
+                ><button data-days="30" aria-pressed="false">30D</button
+                ><button data-days="90">90D</button>
+              </div>
+            </div>
+            <div class="line totals">
+              <strong id="sum"></strong><span id="split"></span>
+            </div>
+            <div id="plot"></div>
+            <div id="axis"></div>
+            <small id="detail" aria-live="polite"></small>
+          </section>
+          <section class="system">
+            <h2 id="systemTitle"></h2>
+            <div id="signals"></div>
+          </section>
+        </div>
+        <section class="inventory" id="inventory">
+          <div class="line filters">
+            <h2 id="libraryTitle"></h2>
+            <div class="controls">
+              <input
+                id="query"
+                type="search"
+                aria-label="Search library"
+                placeholder="Search library"
+              /><select id="category" aria-label="Filter by type">
+                <option value="">All types</option></select
+              ><select id="order" aria-label="Sort library">
+                <option value="size">Largest first</option>
+                <option value="time">Newest first</option>
+                <option value="name">Name A–Z</option>
+              </select>
+            </div>
+          </div>
+          <div class="record labels">
+            <span>Name</span><span>Type</span><span id="dateLabel"></span
+            ><span>Size</span>
+          </div>
+          <div id="list"></div>
+          <div class="line pages">
+            <small id="range"></small>
+            <div class="controls">
+              <button id="prev">Previous</button><button id="next">Next</button>
+            </div>
+          </div>
+        </section>
+        <p id="caption"></p>
+      </div>
+    </main>
+  </body>
+</html>

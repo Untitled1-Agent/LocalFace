@@ -41,6 +41,7 @@
       height: 80px;
       justify-content: space-between;
     }
+    a.brand {color:inherit;text-decoration:none}
     .brand {
       font-size: 23px;
       letter-spacing: -1px;
@@ -1775,7 +1776,8 @@
   </style>
   <header>
     <nav>
-      <div class="brand">
+      <a class="brand" href="/dashboard" target="_blank" rel="noopener"
+          aria-label="LocalFace dashboard (opens in a new tab)" title="Open dashboard in a new tab">
         <svg viewBox="0 0 40 40" aria-hidden="true">
           <rect width="40" height="40" rx="13" fill="#146752" />
           <path d="M9 15 20 9l11 6v11L20 32 9 26Z" fill="#c6f47c" />
@@ -1787,7 +1789,7 @@
             stroke-linecap="round"
           /></svg
         >LocalFace
-      </div>
+      </a>
       <div class="row accountBar">
         <button id="settingsButton" aria-label="Settings" title="Settings">
           <svg

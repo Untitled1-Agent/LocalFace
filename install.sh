@@ -78,7 +78,7 @@ if [[ ${1:-} == --update ]]; then
   stage=$(mktemp -d)
   trap 'rm -rf -- "$stage"' EXIT
   fetch_app
-  files=(server.py origins.py hub_access.py releases.py packages.json icon.png index.html)
+  files=(server.py origins.py hub_access.py releases.py packages.json icon.png index.html dashboard.html dashboard.css dashboard.js)
   for file in "${files[@]}"; do [[ -s "$stage/$file" ]]; done
   docker exec localface python -c 'import json,urllib.request; raise SystemExit(json.load(urllib.request.urlopen("http://127.0.0.1:8090/api/status",timeout=10))["state"] not in ("idle","complete","error"))' 2>/dev/null || {
     echo 'Wait for imports or runtime checks to finish, make sure LocalFace is running, then retry. Nothing changed.'; exit 1;
@@ -142,7 +142,7 @@ fetch_app
 docker pull "$image"
 mkdir -p "$app/web"
 chmod 755 "$app/web"
-install -m 644 "$stage/server.py" "$stage/origins.py" "$stage/hub_access.py" "$stage/releases.py" "$stage/index.html" "$stage/packages.json" "$stage/icon.png" "$app/web/"
+install -m 644 "$stage/server.py" "$stage/origins.py" "$stage/hub_access.py" "$stage/releases.py" "$stage/index.html" "$stage/dashboard.html" "$stage/dashboard.css" "$stage/dashboard.js" "$stage/packages.json" "$stage/icon.png" "$app/web/"
 if [[ ! -s "$app/admin.env" ]]; then
   key=$(openssl rand -hex 20)
   printf 'ADMIN_KEY=%s\n' "$key" > "$app/admin.env"

@@ -2963,6 +2963,36 @@ def lora_note(data):
         return updated
 
 
+def dashboard_snapshot():
+    """Summarize only the existing library catalog, without fetching online data."""
+    disk = shutil.disk_usage(ROOT)
+    rows = []
+    total = saved = 0
+    for m in catalog(""):
+        guide = m.get("civitai") or {}
+        saved += guide.get("savedExamples", 0)
+        total += guide.get("exampleCount", 0)
+        rows.append(
+            dict(
+                name=m.get("title") or guide.get("name") or m["id"],
+                id=m["id"],
+                size=m["size"],
+                kind=m["kind"],
+                files=len(m["files"]),
+                time=max((f["modified"] for f in m["files"]), default=0),
+            )
+        )
+    return dict(
+        scope="nas",
+        disk=dict(total=disk.total, free=disk.free),
+        rows=rows,
+        saved=saved,
+        examples=total,
+        transfer=TASK.get("state", "idle"),
+        checking=UPDATES["running"],
+    )
+
+
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
@@ -2984,7 +3014,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+            "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
         )
         self.end_headers()
         if self.command != "HEAD":
@@ -3325,6 +3355,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(
                     {"error": "Check the selected folders and runtime links."}, 400
                 )
+        if u.path == "/api/dashboard":
+            return self.send(dashboard_snapshot())
+        if u.path in ("/dashboard", "/dashboard.js", "/dashboard.css"):
+            name, mime = {
+                "/dashboard": ("dashboard.html", "text/html; charset=utf-8"),
+                "/dashboard.js": ("dashboard.js", "text/javascript"),
+                "/dashboard.css": ("dashboard.css", "text/css"),
+            }[u.path]
+            return self.send(Path(__file__).with_name(name).read_bytes(), kind=mime)
         if u.path == "/api/models":
             params = parse_qs(u.query)
             return self.send(catalog(params.get("q", [""])[0], params))

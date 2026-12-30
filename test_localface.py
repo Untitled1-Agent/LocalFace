@@ -356,6 +356,21 @@ class Library(unittest.TestCase):
             self.get(item["files"][0]["url"], {"Range": "bytes=-2"}), (206, b"\x00\x00")
         )
 
+    def test_dashboard(self):
+        for path in ("/dashboard", "/dashboard.css", "/dashboard.js"):
+            self.assertEqual(self.get(path)[0], 200)
+        with patch.object(
+            server, "upstream", side_effect=AssertionError("dashboard went online")
+        ):
+            code, body = self.get("/api/dashboard")
+        self.assertEqual(code, 200)
+        data = json.loads(body)
+        self.assertEqual(data["scope"], "nas")
+        self.assertEqual(data["rows"][0]["size"], 10)
+        self.assertEqual(data["rows"][0]["files"], 1)
+        self.assertGreater(data["disk"]["total"], 0)
+        self.assertNotIn(server.KEY, body.decode())
+
     def test_favicon(self):
         html = self.get("/")[1]
         self.assertIn(b'rel="icon"', html)

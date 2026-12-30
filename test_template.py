@@ -69,7 +69,7 @@ docker() {
     if [[ $1 == run ]]; then printf '%s\\n' "$@" > arguments; fi
 }
 curl() { return 0; }
-tar() { echo stub > "$stage/origins.py"; echo stub > "$stage/hub_access.py"; echo stub > "$stage/releases.py"; echo stub > "$stage/index.html"; echo stub > "$stage/server.py"; echo stub > "$stage/packages.json"; echo icon > "$stage/icon.png"; }
+tar() { for f in dashboard.html dashboard.css dashboard.js; do echo stub > "$stage/$f"; done; echo stub > "$stage/origins.py"; echo stub > "$stage/hub_access.py"; echo stub > "$stage/releases.py"; echo stub > "$stage/index.html"; echo stub > "$stage/server.py"; echo stub > "$stage/packages.json"; echo icon > "$stage/icon.png"; }
 """
             text = Path("install.sh").read_text()
             script = mocks + text.replace("/mnt/user", work + "/mnt/user").replace(
